@@ -37,6 +37,9 @@ format.sim_summary <- function(x, ...) {
 #'   \code{\link{sim_barcode_nonseq}} or \code{\link{sim_barcode_generic}}
 #' @param missing_state the state of a missing barcode site (\code{"-"} for
 #'   \code{sim_barcode_generic}, the number of edit outcomes plus one for the others)
+#' @param max_cells,seed for the barcodes and the binary sequences: the Hamming distances between
+#'   cells (see \code{\link{cell_distances}}) are computed on a random subsample of at most
+#'   \code{max_cells} cells (\code{NULL}: all), chosen with \code{seed}
 #' @param expr the expression of the genes on the tree, from
 #'   \code{\link{sim_expression_matrix}}
 #' @param gene_params the table of true parameters of the genes, from
@@ -96,50 +99,80 @@ summarize_snv <- function(tree, snv) {
 
 #' @rdname sim_summary
 #' @export
-summarize_binary <- function(tree, bin, true = NULL) {
-  tips <- seq_len(ape::Ntip(tree@phylo))
+summarize_binary <- function(tree, bin, true = NULL, max_cells = 500, seed = 1) {
   cols <- grep("^binary_", names(bin), value = TRUE)
   if (length(cols) == 0) stop("`bin` has no columns binary_1, binary_2, ...", call. = FALSE)
-  text <- sprintf("Cells: %d   Sequences: %d   Sites per sequence: %d", length(tips), length(cols), nchar(bin[[cols[1]]][1]))
+  mats <- .state_matrices(tree, bin)
+  n_sites <- ncol(mats[[1]])
+  text <- sprintf("Cells: %d   Sequences: %d   Sites per sequence: %d", nrow(mats[[1]]), length(cols), n_sites)
   sequences <- list()
   for (col in cols) {
-    m <- do.call(rbind, strsplit(bin[[col]][match(tips, bin$node)], "", fixed = TRUE))
+    m <- mats[[col]]
     sequences[[col]] <- list(proportion_1 = mean(m == "1"), variable_sites = sum(apply(m, 2, function(x) length(unique(x)) > 1)))
     text <- c(text, sprintf("%s: %.1f%% of the sites are 1; %d sites differ between cells", col,
                             100 * sequences[[col]]$proportion_1, sequences[[col]]$variable_sites))
   }
   flipped <- NULL
   if (!is.null(true)) {
-    m <- do.call(rbind, strsplit(bin[[cols[1]]][match(tips, bin$node)], "", fixed = TRUE))
-    t <- do.call(rbind, strsplit(true[[cols[1]]][match(tips, true$node)], "", fixed = TRUE))
-    flipped <- mean(m != t)
+    flipped <- mean(mats[[cols[1]]] != .state_matrices(tree, true)[[cols[1]]])
     text <- c(text, sprintf("Sites flipped by the error: %.1f%%", 100 * flipped))
   }
-  .sim_summary(list(n_cells = length(tips), n_sequences = length(cols), n_sites = nchar(bin[[cols[1]]][1]),
-                    sequences = sequences, flipped_by_error = flipped), text)
+  info <- .information_summary(tree, bin, max_cells, seed)
+  .sim_summary(c(list(n_cells = nrow(mats[[1]]), n_sequences = length(cols), n_sites = n_sites,
+                      sequences = sequences, flipped_by_error = flipped), info$stats), c(text, info$text))
 }
 
 #' @rdname sim_summary
 #' @export
-summarize_barcodes <- function(tree, bc, missing_state = "-") {
-  tips <- seq_len(ape::Ntip(tree@phylo))
-  bc <- bc[match(tips, bc$node), , drop = FALSE]
-  cols <- grep("^barcode_", names(bc), value = TRUE)
-  mats <- if (length(cols) > 0) {
-    stats::setNames(lapply(cols, function(col) do.call(rbind, strsplit(bc[[col]], "_", fixed = TRUE))), cols)
-  } else {
-    list(targets = as.matrix(bc[grep("^site_", names(bc))]))
-  }
-  text <- sprintf("Cells: %d", length(tips))
+summarize_barcodes <- function(tree, bc, missing_state = "-", max_cells = 500, seed = 1) {
+  mats <- .state_matrices(tree, bc)
+  text <- sprintf("Cells: %d", nrow(mats[[1]]))
   barcodes <- list()
   for (nm in names(mats)) {
-    m <- matrix(as.character(mats[[nm]]), nrow(mats[[nm]]))
+    m <- mats[[nm]]
     barcodes[[nm]] <- list(unedited = mean(m == "0"), edited = mean(m != "0" & m != as.character(missing_state)),
                            missing = mean(m == as.character(missing_state)))
-    text <- c(text, sprintf("%s: %.1f%% unedited, %.1f%% edited, %.1f%% missing (silenced or dropout)", nm,
-                            100 * barcodes[[nm]]$unedited, 100 * barcodes[[nm]]$edited, 100 * barcodes[[nm]]$missing))
   }
-  .sim_summary(list(n_cells = length(tips), barcodes = barcodes), text)
+  # saturation: the share of the observed sites that is edited (1: no site can be edited any more)
+  all_sites <- do.call(cbind, unname(mats))
+  saturation <- sum(all_sites != "0" & all_sites != as.character(missing_state)) / sum(all_sites != as.character(missing_state))
+  info <- .information_summary(tree, bc, max_cells, seed)
+  ev <- .event_summary(tree, bc, missing_state)
+  .sim_summary(c(list(n_cells = nrow(all_sites), barcodes = barcodes, saturation = saturation), info$stats, ev$stats),
+               c(text, sprintf("Saturation: %.1f%% of the observed sites are edited", 100 * saturation), info$text, ev$text))
+}
+
+# Edits on the internal branches (only they can be recovered from the cells) and the edits that recur
+.event_summary <- function(tree, bc, missing_state) {
+  ev <- barcode_events(tree, bc, missing_state)
+  child <- tree@phylo$edge[, 2]
+  internal <- child[child > ape::Ntip(tree@phylo)]
+  with_edit <- sum(unique(ev$node) %in% internal)
+  pairs <- table(ev$site, ev$outcome)
+  recurrent <- if (nrow(ev) > 0) 1 - sum(pairs > 0) / nrow(ev) else NA_real_
+  effective <- if (nrow(ev) > 0) 2^.entropy(table(ev$outcome)) else NA_real_
+  stats <- list(branches = list(internal = length(internal), with_edit = with_edit),
+                events = list(n = nrow(ev), recurrent = recurrent, effective_outcomes = effective))
+  text <- c(sprintf("Internal branches with at least one edit: %.1f%% (%d of %d)", 100 * with_edit / max(length(internal), 1),
+                    with_edit, length(internal)),
+            if (nrow(ev) == 0) "Edit events: none" else
+              sprintf("Edit events: %d, of which %.1f%% repeat an outcome at a site where it arose in another lineage (effective number of outcomes %.1f)",
+                      nrow(ev), 100 * recurrent, effective))
+  list(stats = stats, text = text)
+}
+
+# Pairwise distances and diversity of the cells of a layer, as the stats and the text lines of the summaries
+.information_summary <- function(tree, x, max_cells, seed) {
+  d <- cell_distances(tree, x, max_cells, seed)
+  div <- cell_diversity(tree, x)
+  distances <- list(median = stats::median(d), sd = stats::sd(d), n_cells = attr(d, "Size"))
+  text <- c(sprintf("Hamming distance between cells: median %.3f, sd %.3f (%d cells)", distances$median, distances$sd,
+                    distances$n_cells),
+            sprintf("Unique sequences: %d of %d cells; %.1f cells share a sequence on average (at most %d)",
+                    div$n_unique, div$n_cells, div$mean_shared, div$max_shared),
+            sprintf("Entropy: %.2f bits per site; %.0f%% of the maximum for the sequences",
+                    div$site_entropy, 100 * div$pattern_entropy))
+  list(stats = list(distances = distances, diversity = div), text = text)
 }
 
 #' @rdname sim_summary

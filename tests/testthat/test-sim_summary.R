@@ -62,10 +62,10 @@ test_that("summarize_barcodes reports the fractions of unedited, edited and miss
   s <- summarize_barcodes(tree, bc, missing_state = 4)
   expect_named(s$stats$barcodes, c("barcode_1", "barcode_2"))
   for (b in s$stats$barcodes) expect_equal(b$unedited + b$edited + b$missing, 1)
-  expect_match(format(s), "barcode_1: [0-9.]+% unedited, [0-9.]+% edited, [0-9.]+% missing")
+  expect_match(format(s), "Saturation: [0-9.]+% of the observed sites are edited")
   set.seed(2)
   nonseq <- sim_barcode_nonseq(tree, n_targets = 5, edit_rate = 1, edit_probs = c(0.5, 0.5))
-  expect_match(format(summarize_barcodes(tree, nonseq, missing_state = 3)), "targets: ")
+  expect_named(summarize_barcodes(tree, nonseq, missing_state = 3)$stats$barcodes, "targets")
 })
 
 test_that("summarize_expression and summarize_counts report the genes and the cells", {

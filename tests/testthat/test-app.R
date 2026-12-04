@@ -67,6 +67,8 @@ test_that("the script of the app reproduces what it showed, with any number of t
     expect_identical(env$bin, bin_sim()$bin)
     expect_identical(env$bin_true, bin_sim()$true)
     expect_identical(env$bc, bc_sim()$bc)
+    expect_match(output$bc_summary, "Hamming distance between cells")
+    for (out in c("bc_composition", "bc_distances", "bc_time")) expect_no_error(output[[out]])
     expect_identical(env$gene_params, es$truth)
     expect_identical(env$expr, es$expr)
     expect_identical(env$count_params$expr, counts_sim()$expr)   # shifted by the level calibration

@@ -584,3 +584,16 @@ test_that("the strips and the legends of the plots use Greek letters and start w
   expect_true(all(grepl("^[A-Z]", as.character(ggplot2::get_guide_data(pc, "fill")$.label))))
   expect_equal(ggplot2::get_labs(plot_sim_tree(tree))$colour, "Type")
 })
+
+test_that("the plots of the information content of the barcodes build", {
+  skip_if_not_installed("ggplot2")
+  skip_if_not_installed("patchwork")
+  tree <- make_tree3(30)
+  set.seed(2)
+  bc <- sim_barcode_seq(tree, n_barcodes = 1, n_sites = 6, edit_rate = 1, edit_probs = c(0.5, 0.5), silencing_rate = 0.05)
+  for (w in c("outcomes_distribution", "barcodes_composition", "sites_histogram", "distance_histogram", "distance_heatmap", "events_time")) {
+    expect_no_error(ggplot2::ggplot_build(plot_sim_barcode_stats(tree, bc, w, missing_state = 3L, max_cells = 20)))
+  }
+  expect_match(plot_sim_barcode_stats(tree, bc, "distance_heatmap", 3L, max_cells = 20)$labels$caption, "subsample of 20 of 30")
+  for (r in c("composition", "distances")) expect_s3_class(plot_sim_barcode_panel(tree, bc, r, 3L, max_cells = 20), "patchwork")
+})

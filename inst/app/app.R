@@ -146,7 +146,9 @@ bc_code <- function(p) {
   } else {
     c(sprintf("set.seed(%s)", fmt_num(p$seed)), sprintf("edit_probs <- %s", fmt_vec(p$edit_probs)))
   }
-  paste(c(probs, sprintf("bc <- %s", call), "# plot_sim_barcodes(tree, bc, n_edits = length(edit_probs))"), collapse = "\n")
+  paste(c(probs, sprintf("bc <- %s", call), "# plot_sim_barcodes(tree, bc, n_edits = length(edit_probs))",
+           sprintf("# summarize_barcodes(tree, bc%s)", if (identical(p$model, "generic")) "" else ", missing_state = length(edit_probs) + 1L"),
+           "# plot_sim_barcode_stats(tree, bc, \"time\")  # and plot_sim_barcode_panel(tree, bc, row = \"composition\" or \"distances\")"), collapse = "\n")
 }
 
 # a prior (sim_prior()) as R code
@@ -409,6 +411,9 @@ parse_probs <- function(txt) {
 
 # plot height (pixels) that grows with the number of cells that are drawn (at most MAX_CELLS_PLOT: above that the plots show
 # a random subsample), for the heatmaps of the layers
+# a plot of the Statistics tab: all have the same height
+stat_plot <- function(id) plotOutput(id, height = "320px", fill = FALSE)
+
 layer_plot_height <- function(tree_fun, per_tip, min_height = 420, max_height = 1100) {
   function() {
     n_tips <- tryCatch(length(tree_fun()@phylo$tip.label), error = function(e) 0)
@@ -762,11 +767,17 @@ ui <- page_navbar(
             actionButton("sim_bc", "Simulate barcodes", class = "btn-primary btn-sm"),
             downloadButton("download_bc", "Download (.rds)", class = "btn-outline-secondary btn-sm"))
       ),
-      card(card_header("Barcodes of the cells (grey = unedited, colours = edit outcomes, pink = missing)"),
-           card_body(fillable = FALSE, style = "overflow-y: auto;",
-                     uiOutput("bc_note"),
-                     plotOutput("bc_plot", height = "auto", fill = FALSE),
-                     verbatimTextOutput("bc_summary")))
+      navset_card_underline(
+        nav_panel("Barcodes",
+                  card_body(fillable = FALSE, style = "overflow-y: auto;",
+                            p(class = "text-muted small", "Grey = unedited, colours = edit outcomes, pink = missing."),
+                            uiOutput("bc_note"),
+                            plotOutput("bc_plot", height = "auto", fill = FALSE))),
+        nav_panel("Statistics",
+                  card_body(fillable = FALSE, style = "overflow-y: auto;",
+                            verbatimTextOutput("bc_summary"),
+                            stat_plot("bc_composition"), stat_plot("bc_time"), stat_plot("bc_distances")))
+      )
     )
   ),
 
@@ -1219,6 +1230,15 @@ server <- function(input, output, session) {
     plot_sim_barcodes(s$tree, s$bc, n_edits = s$n_edits, missing_state = s$missing_state)
   }, height = layer_plot_height(tree_sim, per_tip = 6))
 
+  # the plots of the information content: the same call for each plot
+  bc_stats_plot <- function(plot_fun, ...) {
+    need_press("sim_bc", "Press 'Simulate barcodes' to simulate barcodes on the tree.")
+    s <- bc_sim()
+    plot_fun(s$tree, s$bc, ..., missing_state = s$missing_state, n_edits = s$n_edits)
+  }
+  output$bc_composition <- renderPlot(bc_stats_plot(plot_sim_barcode_panel, row = "composition"))
+  output$bc_distances <- renderPlot(bc_stats_plot(plot_sim_barcode_panel, row = "distances"))
+  output$bc_time <- renderPlot(bc_stats_plot(plot_sim_barcode_stats, which = "events_time"))
   output$bc_summary <- renderText({ need_press("sim_bc", ""); { b <- bc_sim(); format(summarize_barcodes(b$tree, b$bc, b$missing_state)) } })
   layer_download("download_bc", "sim_barcodes_", function() layer_ready("sim_bc"), bc_sim, "press 'Simulate barcodes' first.")
 

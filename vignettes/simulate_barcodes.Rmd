@@ -222,6 +222,32 @@ cells too. With independent sites, dropout masks the sites of a barcode one by o
 for sequential editing it removes the whole barcode. The type of a branch is the type of the cell at its end,
 so this needs a tree with `collapse = FALSE`; the root edge takes the type of the root.
 
+# How much information do the barcodes carry?
+
+Barcodes can only reconstruct the tree if they tell the cells apart. `summarize_barcodes()` reports the
+proportions of unedited, edited and missing sites, the Hamming distance between cells (median and sd), the
+number of unique barcodes and how many cells share one, the entropy, and the saturation (the share of the
+observed sites that are edited). The same numbers are available as data: `cell_distances()`, `cell_diversity()`,
+`barcode_tally()` (edit outcomes, edits per cell) and `barcode_over_time()` (every node, internal nodes included).
+All the barcodes of a cell are taken together and a missing site counts as a state of its own.
+
+```{r information}
+summarize_barcodes(tree, bc_type, missing_state = "-")
+```
+
+```{r information-plots, fig.height=3.5, fig.width=9}
+plot_sim_barcode_stats(tree, bc_type, "outcomes_distribution", missing_state = "-")
+plot_sim_barcode_stats(tree, bc_type, "sites_histogram", missing_state = "-")
+```
+
+The edits accumulate in time along the tree (one thin curve per lineage, the median in bold):
+
+```{r information-time, fig.height=3.5, fig.width=5}
+plot_sim_barcode_stats(tree, bc_type, "events_time", missing_state = "-")
+```
+
+`plot_sim_barcode_stats(which = "distance_heatmap")` shows the distances between cells in the order of the tree.
+
 # Choosing a simulator
 
 * To simulate **SciPhy** barcodes, or the most simple barcodes with one editing rate: `sim_barcode_seq()`.

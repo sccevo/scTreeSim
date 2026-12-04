@@ -1037,20 +1037,173 @@ plot_sim_barcodes <- function(tree, bc, n_edits, missing_state = "-", gap = 2, s
   .add_note(out, .subsample_note(sub))
 }
 
-# Barcode states of the tips as one matrix per barcode (tips x sites, rownames = tip labels); `bc` has
-# one column per barcode (`barcode_1`, ...: strings with sites separated by "_") or one column per site
-# (`site_1`, ...)
+# Barcode states of the tips as one matrix per barcode (tips x sites, rownames = tip labels, missing sites
+# marked "missing"); see .state_matrices() for the format of `bc`
 .barcode_matrices <- function(tree, bc, missing_state = "-") {
-  bc <- bc[match(seq_along(tree@phylo$tip.label), bc$node), , drop = FALSE]
-  cols <- grep("^barcode_", names(bc), value = TRUE)
-  mats <- if (length(cols) > 0) {
-    lapply(cols, function(col) do.call(rbind, strsplit(bc[[col]], "_", fixed = TRUE)))
-  } else {
-    list(as.matrix(bc[grep("^site_", names(bc))]))
-  }
-  lapply(mats, function(m) {
+  unname(lapply(.state_matrices(tree, bc), function(m) {
     m <- .name_tip_matrix(tree, m)
     m[m == as.character(missing_state)] <- "missing"
     m
-  })
+  }))
+}
+
+
+# ---- information content of the barcodes ----
+
+.bar_col <- "#bccbe0"
+.state_cols <- c(unedited = "#7b8ba5", edited = "#2a9d8f", missing = "#e76f51")
+
+.stat_theme <- function() {
+  ggplot2::theme_bw() + ggplot2::theme(panel.grid.minor = ggplot2::element_blank(), strip.background = ggplot2::element_blank(),
+                                       strip.text = ggplot2::element_text(face = "bold"))
+}
+
+#' Plots of the information content of simulated sequences
+#'
+#' Plots of the statistics of \code{\link{cell_distances}}, \code{\link{barcode_tally}} and
+#' \code{\link{barcode_over_time}}. \code{which}: \code{"outcomes_distribution"} (proportion of the edited
+#' sites with each edit outcome), \code{"barcodes_composition"} (proportions of unedited, edited and missing
+#' sites of each barcode), \code{"sites_histogram"} (cells by number of unedited, edited and missing sites),
+#' \code{"distance_histogram"} (Hamming distances between cells, in sites), \code{"distance_heatmap"}
+#' (Hamming distance above the diagonal and distance along the tree below it, each relative to its maximum
+#' on one colour scale, so that blocks appear where they agree; cells in the order of the tree) and
+#' \code{"events_time"} (proportions of edited and of missing sites at the nodes from the root to each cell:
+#' a step curve per lineage and their median). Only the two distance plots use a random subsample of at
+#' most \code{max_cells} cells, the cells that \code{\link{plot_sim_barcodes}} shows.
+#'
+#' @inheritParams sequence_information
+#' @param which the plot
+#' @param n_edits number of edit outcomes, for the colours of \code{"outcomes_distribution"} (as in
+#'   \code{\link{plot_sim_barcodes}})
+#'
+#' @return a ggplot object
+#' @export
+plot_sim_barcode_stats <- function(tree, bc, which = c("outcomes_distribution", "barcodes_composition", "sites_histogram",
+                                                      "distance_histogram", "distance_heatmap", "events_time"),
+                                   missing_state = "-", max_cells = 500, seed = 1, n_edits = NULL) {
+  .require_pkgs("ggplot2")
+  which <- match.arg(which)
+  if (which == "outcomes_distribution") {
+    df <- barcode_tally(tree, bc, missing_state, "outcome")
+    id <- suppressWarnings(as.integer(df$outcome))
+    if (anyNA(id)) id <- match(df$outcome, sort(df$outcome))
+    cols <- stats::setNames(grDevices::hcl.colors(max(n_edits, id, 1L), "Viridis", rev = TRUE)[id], df$outcome)
+    df$outcome <- factor(df$outcome, df$outcome)
+    return(ggplot2::ggplot(df, ggplot2::aes(.data$outcome, .data$fraction, fill = .data$outcome)) +
+             ggplot2::geom_col(colour = "white", show.legend = FALSE) + ggplot2::scale_fill_manual(values = cols) +
+             ggplot2::coord_cartesian(ylim = c(0, 1)) +
+             ggplot2::labs(x = "Edit outcome", y = "Proportion of edited sites") + .stat_theme())
+  }
+  if (which == "barcodes_composition") {
+    df <- barcode_tally(tree, bc, missing_state, "barcode")
+    levels(df$barcode) <- if (nlevels(df$barcode) == 1) "1" else sub("^[a-z]+_", "", levels(df$barcode))
+    df$label <- ifelse(df$fraction >= 0.03 & nlevels(df$barcode) <= 10, sprintf("%.0f%%", 100 * df$fraction), "")
+    return(ggplot2::ggplot(df, ggplot2::aes(.data$barcode, .data$fraction, fill = .data$state)) +
+             ggplot2::geom_col(colour = "white", position = ggplot2::position_stack(reverse = TRUE)) +
+             ggplot2::geom_text(ggplot2::aes(label = .data$label), position = ggplot2::position_stack(vjust = 0.5, reverse = TRUE), size = 3) +
+             ggplot2::scale_fill_manual(values = .state_cols, labels = .cap, name = NULL) +
+             ggplot2::labs(x = "Barcode", y = "Proportion of sites") + .stat_theme())
+  }
+  if (which == "sites_histogram") {
+    df <- barcode_tally(tree, bc, missing_state, "cell")
+    if (!any(df$state == "missing" & df$n_sites > 0 & df$n_cells > 0)) df <- df[df$state != "missing", ]
+    return(ggplot2::ggplot(df, ggplot2::aes(.data$n_sites, .data$n_cells, fill = .data$state)) +
+             ggplot2::geom_col(colour = "white", show.legend = FALSE) +
+             ggplot2::facet_wrap(~state, nrow = 1, labeller = ggplot2::as_labeller(.cap)) +
+             ggplot2::scale_fill_manual(values = .state_cols) +
+             ggplot2::coord_cartesian(xlim = c(-0.5, max(df$n_sites) + 0.5), ylim = c(0, sum(df$n_cells[df$state == "edited"]))) +
+             ggplot2::labs(x = "Sites per cell", y = "Cells") + .stat_theme())
+  }
+  if (which == "events_time") {
+    return(.plot_barcodes_over_time(tree, bc, missing_state))
+  }
+  dist <- .distance_data(tree, bc, max_cells, seed)
+  if (which == "distance_histogram") {
+    out <- ggplot2::ggplot(data.frame(d = as.vector(dist$d) * dist$n_sites), ggplot2::aes(.data$d)) +
+      ggplot2::geom_histogram(breaks = seq(-0.5, dist$n_sites + 0.5), fill = .bar_col, colour = "white") +
+      ggplot2::geom_vline(ggplot2::aes(xintercept = stats::median(.data$d), colour = "Median", linetype = "Median")) +
+      ggplot2::scale_colour_manual(values = c(Median = "#1e293b"), name = NULL) +
+      ggplot2::scale_linetype_manual(values = c(Median = "dashed"), name = NULL) +
+      ggplot2::coord_cartesian(xlim = c(-0.5, dist$n_sites + 0.5)) +
+      ggplot2::labs(x = "Hamming distance between cells (sites)", y = "Pairs of cells") + .stat_theme() +
+      ggplot2::theme(legend.position = "inside", legend.position.inside = c(0.02, 0.98), legend.justification = c(0, 1))
+    return(.add_note(out, dist$note))
+  }
+  if (which == "distance_heatmap") {
+    hamming <- as.matrix(dist$d)
+    patristic <- ape::cophenetic.phylo(dist$tree@phylo)[rownames(hamming), rownames(hamming)]
+    phy <- ape::ladderize(dist$tree@phylo, right = FALSE)
+    lab <- phy$tip.label[phy$edge[phy$edge[, 2] <= ape::Ntip(phy), 2]]
+    cells <- expand.grid(x = seq_along(lab), y = seq_along(lab))
+    cells$value <- ifelse(cells$y > cells$x, hamming[cbind(lab[cells$x], lab[cells$y])] / max(hamming, .Machine$double.eps),
+                          patristic[cbind(lab[cells$x], lab[cells$y])] / max(patristic, .Machine$double.eps))
+    cells <- cells[cells$x != cells$y, ]
+    ggplot2::ggplot(cells, ggplot2::aes(.data$x, .data$y, fill = .data$value)) + ggplot2::geom_raster() +
+      ggplot2::scale_fill_viridis_c(name = "Relative\ndistance", direction = -1, limits = c(0, 1)) +
+      ggplot2::scale_x_continuous(expand = c(0, 0)) + ggplot2::scale_y_continuous(expand = c(0, 0)) +
+      ggplot2::labs(x = "Cells, in the order of the tree", y = NULL,
+                    caption = paste(c(dist$note, "Above the diagonal: Hamming distance. Below: distance along the tree. Each relative to its maximum."),
+                                    collapse = "\n")) +
+      .stat_theme() +
+      ggplot2::theme(axis.text = ggplot2::element_blank(), axis.ticks = ggplot2::element_blank(), panel.grid = ggplot2::element_blank())
+  }
+}
+
+# the subsample of cells that the distance plots show (as plot_sim_barcodes()): its tree, the Hamming distances
+# between the cells, the number of sites and the note about the subsample
+.distance_data <- function(tree, bc, max_cells, seed) {
+  sub <- .subsample_cells(tree, max_cells, seed)
+  bcs <- .rekey_cells(bc, sub$keep)
+  list(tree = sub$tree, d = cell_distances(sub$tree, bcs, max_cells = NULL), n_sites = ncol(.state_matrix(sub$tree, bcs)),
+       note = .subsample_note(sub))
+}
+
+# a thin step curve per lineage (root to cell) of the proportions of edited and of missing sites, and their median
+# over the lineages on a grid of times
+.plot_barcodes_over_time <- function(tree, bc, missing_state) {
+  phy <- tree@phylo
+  o <- barcode_over_time(tree, bc, missing_state)
+  total <- o$unedited + o$edited + o$missing
+  o$Edited <- o$edited / total
+  o$Missing <- o$missing / total
+  tips <- seq_len(ape::Ntip(phy))
+  paths <- ape::nodepath(phy)
+  df <- data.frame(lineage = rep(tips, lengths(paths)), node = unlist(paths))
+  df <- cbind(df, o[match(df$node, o$node), c("time", "Edited", "Missing")])
+  # the origin: nothing is edited or missing at time 0
+  df <- rbind(data.frame(lineage = tips, node = NA_integer_, time = 0, Edited = 0, Missing = 0), df)
+  df <- df[order(df$lineage), ]
+  states <- c("Edited", "Missing")
+  grid <- seq(min(df$time), max(df$time), length.out = 100)
+  by_lineage <- split(df, df$lineage)
+  lines <- do.call(rbind, lapply(states, function(v) data.frame(lineage = df$lineage, time = df$time, value = df[[v]], state = v)))
+  median <- do.call(rbind, lapply(states, function(v) {
+    y <- vapply(by_lineage, function(l) stats::approx(l$time, l[[v]], grid, "constant", rule = 2, ties = "ordered")$y, grid)
+    data.frame(time = grid, value = apply(y, 1, stats::median), state = v)
+  }))
+  lines$state <- factor(lines$state, states)
+  median$state <- factor(median$state, states)
+  # the lineages get fainter and thinner as there are more of them
+  weight <- min(1, 12 / length(tips))
+  ggplot2::ggplot(mapping = ggplot2::aes(.data$time, .data$value, colour = .data$state)) +
+    ggplot2::geom_step(ggplot2::aes(group = .data$lineage), data = lines, alpha = 0.1 + 0.7 * weight, linewidth = 0.03 + 0.3 * weight) +
+    ggplot2::geom_step(data = median, linewidth = 1.2) +
+    ggplot2::facet_wrap(~state) +
+    ggplot2::scale_colour_manual(values = c(Edited = .state_cols[["edited"]], Missing = .state_cols[["missing"]]), guide = "none") +
+    ggplot2::coord_cartesian(ylim = c(0, 1)) +
+    ggplot2::labs(x = "Time since the origin", y = "Proportion of sites", caption = "Thick line: median over the lineages") +
+    .stat_theme()
+}
+
+#' @rdname plot_sim_barcode_stats
+#' @param row \code{"composition"}: the outcomes, barcodes and sites plots side by side; \code{"distances"}: histogram
+#'   and heatmap side by side. The panels are aligned.
+#' @export
+plot_sim_barcode_panel <- function(tree, bc, row = c("composition", "distances"), missing_state = "-", max_cells = 500,
+                                   seed = 1, n_edits = NULL) {
+  .require_pkgs(c("ggplot2", "patchwork"))
+  row <- match.arg(row)
+  which <- if (row == "composition") c("outcomes_distribution", "barcodes_composition", "sites_histogram") else c("distance_histogram", "distance_heatmap")
+  patchwork::wrap_plots(lapply(which, function(w) plot_sim_barcode_stats(tree, bc, w, missing_state, max_cells, seed, n_edits)),
+                        nrow = 1, widths = if (row == "composition") c(3, 4, 5) else c(5, 7))
 }

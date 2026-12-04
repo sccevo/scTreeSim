@@ -14,9 +14,9 @@ summarize_tree(tree)
 
 summarize_snv(tree, snv)
 
-summarize_binary(tree, bin, true = NULL)
+summarize_binary(tree, bin, true = NULL, max_cells = 500, seed = 1)
 
-summarize_barcodes(tree, bc, missing_state = "-")
+summarize_barcodes(tree, bc, missing_state = "-", max_cells = 500, seed = 1)
 
 summarize_expression(expr, tree, gene_params)
 
@@ -35,6 +35,10 @@ frames \code{true} and \code{observed}, in either format}
 \item{true}{optionally, the output of \code{\link{sim_binary}} without error
 (same seed, \code{alpha = 0} and \code{beta = 0}), to report the sites flipped
 by the error}
+
+\item{max_cells, seed}{for the barcodes and the binary sequences: the Hamming distances between
+cells (see \code{\link{cell_distances}}) are computed on a random subsample of at most
+\code{max_cells} cells (\code{NULL}: all), chosen with \code{seed}}
 
 \item{bc}{the output of \code{\link{sim_barcode_seq}},
 \code{\link{sim_barcode_nonseq}} or \code{\link{sim_barcode_generic}}}
