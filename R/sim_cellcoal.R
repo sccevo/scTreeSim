@@ -22,7 +22,8 @@
 #' `-k` is set so that the trunk is the root edge of `tree` (no trunk if the tree has no root edge); with
 #' `root_edge = FALSE`, the trunk is that of CellCoal (`-k`, default 0.5). Every replicate (`-n`) uses the
 #' same tree. Options of CellCoal for its own genealogies (population size, growth, demographic periods,
-#' demes) do not apply.
+#' demes) do not apply. Single-child nodes (trees simulated with `collapse = FALSE`) are merged into their
+#' branches, with their distances added.
 #'
 #' @param tree a treedata object, with the sampled cells only (no dead cells, `status` 0): e.g. from
 #'   [sim_adb_ntaxa_samp()]. Its tip labels name the cells in CellCoal.
@@ -59,10 +60,14 @@ sim_cellcoal <- function(tree, args = character(), config = NULL, clock = clock_
   if (!is.null(clock)) tree <- clock_tree(tree, clock)
   d <- .node_distances(tree)
 
-  # branch lengths per haplotype, without the root edge and the node labels
+  # branch lengths per haplotype, without the root edge and the node labels; single-child nodes are merged into their
+  # branches, and a single-child root into the trunk
   phy$edge.length <- d[phy$edge[, 2]] / 2
   phy$root.edge <- NULL
   phy$node.label <- NULL
+  phy <- ape::collapse.singles(phy, root.edge = TRUE)
+  trunk <- d[n_tips + 1L] / 2 + if (is.null(phy$root.edge)) 0 else phy$root.edge
+  phy$root.edge <- NULL
   tree_dir <- tempfile("cellcoal-tree-")
   dir.create(tree_dir)
   on.exit(unlink(tree_dir, recursive = TRUE), add = TRUE)
@@ -73,7 +78,6 @@ sim_cellcoal <- function(tree, args = character(), config = NULL, clock = clock_
   if (root_edge) {
     # the trunk of CellCoal is -k times the mean depth of the tips
     depth <- mean(ape::node.depth.edgelength(phy)[seq_len(n_tips)])
-    trunk <- d[n_tips + 1L] / 2
     if (trunk > 0 && depth == 0) {
       stop("The tips of `tree` are at distance 0 from its root, so CellCoal cannot make a trunk of the root edge; ",
            "use `root_edge = FALSE`.", call. = FALSE)
@@ -84,7 +88,7 @@ sim_cellcoal <- function(tree, args = character(), config = NULL, clock = clock_
   run <- cellcoal_run(c(tree_args, args), config = config, files = c(files, tree_file), dir = dir,
                       timeout = timeout, echo = echo, error = error)
   run$tree <- tree
-  run$cells <- data.frame(cell = phy$tip.label, node = seq_len(n_tips))
+  run$cells <- data.frame(cell = phy$tip.label, node = match(phy$tip.label, tree@phylo$tip.label))
   run
 }
 
