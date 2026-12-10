@@ -52,7 +52,8 @@ MRCA of the cells, of \code{-k} times the mean distance from the MRCA to the tip
 \code{-k} is set so that the trunk is the root edge of \code{tree} (no trunk if the tree has no root edge); with
 \code{root_edge = FALSE}, the trunk is that of CellCoal (\code{-k}, default 0.5). Every replicate (\code{-n}) uses the
 same tree. Options of CellCoal for its own genealogies (population size, growth, demographic periods,
-demes) do not apply.
+demes) do not apply. Single-child nodes (trees simulated with \code{collapse = FALSE}) are merged into their
+branches, with their distances added.
 }
 \seealso{
 \code{\link[=clock_strict]{clock_strict()}}, \code{\link[=clock_relaxed]{clock_relaxed()}}, \code{\link[=spike]{spike()}} for clock models, \code{\link[=clock_tree]{clock_tree()}} to store
