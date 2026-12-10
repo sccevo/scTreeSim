@@ -714,7 +714,7 @@ plot_sim_sizes_panel <- function(plots) {
   }
   phy <- tree@phylo
   has_type <- "type" %in% names(tree@data)
-  types <- levels(factor(tree@data$type))
+  types <- if (has_type) levels(factor(tree@data$type)) else character()
   cols <- .type_colours(types)
 
   p <- if (has_type) {
@@ -742,7 +742,7 @@ plot_sim_sizes_panel <- function(plots) {
   p <- ggtree::revts(p)  # present = 0
   if (!is.null(phy$root.edge)) p <- p + ggtree::geom_rootedge(color = root_col)
   if (has_type) p <- p + ggplot2::scale_color_manual(values = cols, name = "Type")
-  origin <- if (!is.null(phy$origin)) phy$origin else max(ape::node.depth.edgelength(phy)) + phy$root.edge
+  origin <- if (!is.null(phy$origin)) phy$origin else max(ape::node.depth.edgelength(phy)) + sum(phy$root.edge)
   breaks <- pretty(c(-origin, 0))
   breaks <- breaks[breaks >= -origin & breaks <= 0]
   p +
