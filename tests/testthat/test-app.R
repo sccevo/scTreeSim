@@ -228,3 +228,58 @@ test_that("numbers are written as R code that reads back to the same value", {
   expect_identical(eval(parse(text = app$fmt_matrix(m))), m)
   expect_identical(eval(parse(text = app$fmt_chr(c("a", "b\"c")))), c("a", "b\"c"))
 })
+
+test_that("the CellCoal form gives the options of CellCoal, and the seed is added unless it is typed", {
+  skip_if_no_app()
+  app <- app_functions()
+  p <- list(genealogy = "coalescent", cells = 8, pop_size = 1000, growth = 0, mut_rate = 1e-6, sites = 500,
+            replicates = 2, model = "finite", titv = 2, ado = 0.1, amp_mean = 0.05, amp_var = 0.001, reads = TRUE,
+            depth = 10, seq_error = 0, dispersion = NA, fast = TRUE, geno_mean = 0, geno_var = 0.001)
+  expect_identical(app$cellcoal_form_args(p),
+                   c("-n2", "-l500", "-s8", "-e1000", "-u1e-06", "-m2", "-p1", "-t2", "-D0.1", "-A0.05", "0.001", "0",
+                     "-C10", "--fast", "-1", "-6"))
+  # on a tree, no options of the coalescent; without read counts, the genotyping error
+  p <- modifyList(p, list(genealogy = "tree", model = "ism", ado = 0, amp_mean = 0, reads = FALSE, geno_mean = 0.01))
+  expect_identical(app$cellcoal_form_args(p), c("-n2", "-l500", "-G0.01", "0.001", "-1", "-6"))
+  expect_match(app$cellcoal_code(list(genealogy = "coalescent", command = "-n1 -s5", seed = 3)),
+               'cellcoal_run("-n1 -s5 -#3"', fixed = TRUE)
+  expect_match(app$cellcoal_code(list(genealogy = "tree", command = "-n1 -#9", seed = 3, clock = "clock_strict(0.01)",
+                                      root_edge = TRUE)),
+               'sim_cellcoal(tree, "-n1 -#9",', fixed = TRUE)
+})
+
+test_that("the app runs CellCoal on its tree and on the coalescent, and the script reproduces both", {
+  skip_if_no_app()
+  skip_if_no_cellcoal()
+  shiny::testServer(shiny::shinyAppFile(app_file()), {
+    set_tree(session, n_types = 2)
+    session$setInputs("cc_clock-type" = "strict", "cc_clock-rate" = 0.05, "cc_clock-spike" = FALSE, cc_seed = 5,
+                      cc_genealogy = "tree", cc_root_edge = TRUE, cc_input = "form", cc_sites = 200, cc_replicates = 1,
+                      cc_model = "ism", cc_ado = 0.1, cc_amp_mean = 0, cc_amp_var = 0.001, cc_reads = FALSE,
+                      cc_geno_mean = 0, cc_geno_var = 0.001, cc_replicate = 1, sim_cc = 1)
+    s <- cc_sim()
+    expect_true(s$run$ok)
+    expect_match(s$code, 'sim_cellcoal(tree, "-n1 -l200 -D0.1 -1 -6 -#5"', fixed = TRUE)
+    layer <- cc_layer()
+    expect_setequal(layer$snv$true$node, seq_len(25))   # every tip, without the outgroup
+    env <- new.env()
+    eval(parse(text = script_text()), env)
+    expect_identical(env$cc_data$genotypes, s$data$genotypes)
+
+    # the coalescent of CellCoal, from the command line; a wrong option is reported
+    session$setInputs(cc_genealogy = "coalescent", cc_input = "command", cc_command = "-n2 -s6 -l1000 -u1e-6 -1 -6",
+                      sim_cc = 2)
+    s <- cc_sim()
+    expect_null(s$run$tree)
+    expect_equal(ape::Ntip(cc_layer()$tree), 6)
+    session$setInputs(cc_replicate = 2)
+    expect_equal(ape::Ntip(cc_layer()$tree), 6)
+    env <- new.env()
+    eval(parse(text = script_text()), env)
+    expect_identical(env$cc_data$genotypes, s$data$genotypes)
+    session$setInputs(cc_command = "-n1 -s1", sim_cc = 3)
+    expect_error(cc_sim(), class = "shiny.silent.error")
+    session$setInputs(cc_check = 1)
+    expect_match(output$cc_log, "check")
+  })
+})

@@ -37,6 +37,20 @@ test_that("a stored clock draw is used with clock = NULL", {
   expect_true(ape::all.equal.phylo(cellcoal_tree(run), expected))
 })
 
+test_that("single-child nodes are merged into their branches, and a single-child root into the trunk", {
+  skip_if_no_cellcoal()
+  dir <- withr::local_tempdir()
+  # the small tree with a single-child node on the branch of (a, b) and a single-child root: the same distances
+  singles <- treeio::as.treedata(ape::read.tree(text = "((((a:1,b:1):0.25):0.25,c:1.5):0.2);"))
+  singles@phylo$root.edge <- 0.3
+  run <- sim_cellcoal(singles, "-n1 -l100 -6 --no-outgroup -#1", clock = clock_strict(0.01),
+                      dir = file.path(dir, "run"))
+  expect_true(run$ok)
+  expect_true(ape::all.equal.phylo(cellcoal_tree(run), haplotype_tree(0.01)))
+  expect_equal(as.numeric(sub("^-k", "", grep("^-k", run$args, value = TRUE))), 0.5 / 1.5)
+  expect_equal(run$cells, data.frame(cell = c("a", "b", "c"), node = 1:3))
+})
+
 # ---- the trunk ----
 
 test_that("the root edge is the trunk of CellCoal", {
