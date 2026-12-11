@@ -24,12 +24,14 @@ set_tree <- function(session, stop = "ntaxa", n_types = 3, normalize = TRUE) {
                     keep_single = TRUE, normalize_height = normalize, tree_height = 1, sim_tree = 1)
 }
 set_layers <- function(session) {
-  session$setInputs("snv_clock-type" = "strict", "snv_clock-rate" = 0.15, "snv_clock-spike" = FALSE,
+  session$setInputs("snv_clock-type" = "relaxed", "snv_clock-dist" = "gamma", "snv_clock-shape" = 2, "snv_clock-rate" = 0.15,
+                    "snv_clock-spike" = FALSE,
                     snv_seed = 2, snv_n_sites = 10, snv_origin = "homozygous",
                     snv_r_AC = 1, snv_r_AG = 1, snv_r_AT = 1, snv_r_CG = 1, snv_r_CT = 1, snv_r_GT = 1,
                     snv_pi_A = 0.25, snv_pi_C = 0.25, snv_pi_G = 0.25, snv_pi_T = 0.25,
                     snv_epsilon = 0.1, snv_delta = 0.1)
-  session$setInputs("bin_clock-type" = "lognormal", "bin_clock-rate" = 0.15, "bin_clock-sd" = 1, "bin_clock-spike" = TRUE,
+  session$setInputs("bin_clock-type" = "random_local", "bin_clock-prob" = 0.3, "bin_clock-multiply" = TRUE, "bin_clock-dist" = "lognormal",
+                    "bin_clock-rate" = 0.15, "bin_clock-sd" = 1, "bin_clock-spike" = TRUE,
                     "bin_clock-spike_mean" = 0.05, "bin_clock-spike_fixed" = FALSE, "bin_clock-spike_shape" = 2,
                     bin_seed = 3, bin_n_sites = 15, bin_n_sequences = 1, bin_lambda = 1, bin_origin = "random",
                     bin_alpha = 0.1, bin_beta = 0.1)

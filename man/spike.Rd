@@ -41,6 +41,8 @@ which show these divisions as nodes.
 }
 \seealso{
 Other clock models:
+\code{\link[=clock_local]{clock_local()}},
+\code{\link[=clock_random_local]{clock_random_local()}},
 \code{\link[=clock_relaxed]{clock_relaxed()}},
 \code{\link[=clock_strict]{clock_strict()}},
 \code{\link[=clock_tree]{clock_tree()}}

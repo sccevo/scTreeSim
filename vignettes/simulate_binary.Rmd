@@ -34,7 +34,7 @@ copy-number or methylation states) along a fixed tree. A simulation has three pa
 | part | what it does | arguments / functions |
 |---|---|---|
 | substitution model | how a site changes along a distance | `lambda`, `origin_seq` |
-| clock model | how much distance each branch gets | `clock_strict()`, `clock_relaxed()`, `spike()` |
+| clock model | how much distance each branch gets | `clock_strict()`, `clock_relaxed()`, `clock_random_local()`, `clock_local()`, `spike()` |
 | tip error | what is observed at the tips | `alpha` (false negatives), `beta` (false positives) |
 
 The clock turns branch lengths in time into **evolutionary distances**, in expected substitutions
@@ -134,7 +134,12 @@ A clock model gives every branch, including the root edge, a distance:
 * `clock_relaxed(rate, dist, ...)`: `multiplier * rate * length`, with a multiplier of mean 1 drawn independently
   for every branch (`"lognormal"` with `sd`, `"gamma"` with `shape`, or `"exponential"`), as the
   uncorrelated relaxed clocks of BEAST2.
-* `spike = spike(mean, shape, by_type)`, added to either clock: a burst of evolution at every cell division,
+* `clock_random_local(rate, prob, dist, ..., multiply)`: every branch changes its rate with probability `prob`
+  (a multiplier of mean 1, drawn as for the relaxed clock) and all its descendants keep that rate until the next
+  change, as the random local clock of BEAST2. A change replaces the inherited multiplier, or multiplies it
+  with `multiply = TRUE`.
+* `clock_local(rate, clades, stem)`: the clades you name (by the node id of their MRCA) evolve at a fixed relative rate.
+* `spike = spike(mean, shape, by_type)`, added to any of these clocks: a burst of evolution at every cell division,
   added to the distances of both daughter branches.
 
 ## Strict and relaxed clocks
@@ -160,6 +165,26 @@ lim <- c(0, max(ct1_strict@data$distance, ct1_relaxed@data$distance))  # one col
 belongs to the root edge) and keeps the branch lengths in time. Under the strict clock the distance follows the
 length of a branch; under the relaxed clock, branches of the same length evolve by very different
 amounts.
+
+## Local clocks
+
+Under a random local clock the rate changes at a few branches and whole subtrees inherit the change; under a
+local clock the changes are put at chosen clades.
+
+```{r local, fig.height = 4.5}
+phy <- tree1@phylo
+sizes <- lengths(ape::prop.part(phy))[-1]                                   # tips below each internal node, root left out
+clade <- ape::Ntip(phy) + 1 + which.min(abs(sizes - ape::Ntip(phy) / 3))   # an internal node with about a third of the tips
+
+set.seed(1)
+ct1_random_local <- clock_tree(tree1, clock_random_local(0.15, prob = 0.1, sd = 1))
+ct1_local <- clock_tree(tree1, clock_local(0.15, clades = setNames(3, clade)))
+
+lim <- c(0, max(ct1_random_local@data$distance, ct1_local@data$distance))
+(plot_tree(ct1_random_local, color = "distance", limits = lim) + labs(title = "clock_random_local(0.15, 0.1, sd = 1)")) +
+  (plot_tree(ct1_local, color = "distance", limits = lim) + labs(title = "clock_local(0.15, c(`clade` = 3))")) +
+  plot_layout(guides = "collect") & theme(legend.position = "bottom")
+```
 
 ## Spikes at divisions
 
@@ -294,6 +319,9 @@ For diploid nucleotide genotypes with the same clock models, see `sim_gt16_nt_di
 * **Strict** (`clock_strict()`): all lineages evolve at the same rate, e.g. a constant mutation rate per time.
 * **Relaxed** (`clock_relaxed()`): rates vary between branches, e.g. lineages with different mutation rates;
   `sd` (lognormal) or `shape` (gamma) set how much.
+* **Random local** (`clock_random_local()`): a rate change is inherited by a whole subtree, e.g. a subclone that
+  gains or loses DNA repair; `prob` sets how often it happens.
+* **Local** (`clock_local()`): a known clade has its own rate.
 * **Spikes** (`spike()`): mutations arise at cell divisions, e.g. replication errors or chromosomal changes
   at mitosis; `shape` sets how variable they are, `by_type` makes them depend on the cell type.
-  Spikes add to a strict or relaxed clock, or replace it (`rate = 0`).
+  Spikes add to any of these clocks, or replace it (`rate = 0`).

@@ -20,6 +20,8 @@ All branches evolve at the same \code{rate}, so the evolutionary distance of a b
 }
 \seealso{
 Other clock models:
+\code{\link[=clock_local]{clock_local()}},
+\code{\link[=clock_random_local]{clock_random_local()}},
 \code{\link[=clock_relaxed]{clock_relaxed()}},
 \code{\link[=clock_tree]{clock_tree()}},
 \code{\link[=spike]{spike()}}

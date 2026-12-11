@@ -342,14 +342,20 @@ clockUI <- function(id, default_rate = 0.15) {
     helpText("This tab draws its own clock, independent of the other tabs. The draw depends on the random seed of the tab: ",
              "two tabs with the same seed and the same clock settings get the same draw."),
     selectInput(ns("type"), "Clock model",
-                choices = c("Strict" = "strict", "Relaxed, lognormal" = "lognormal",
-                            "Relaxed, gamma" = "gamma", "Relaxed, exponential" = "exponential")),
+                choices = c("Strict" = "strict", "Relaxed" = "relaxed", "Random local" = "random_local")),
     numericInput(ns("rate"), "Rate (expected substitutions per site per unit of time)", value = default_rate,
                  min = 0, step = 0.05),
-    conditionalPanel("input.type == 'lognormal'", ns = ns,
-                     numericInput(ns("sd"), "SD of the log multipliers of the rate", value = 1, min = 0, step = 0.1)),
-    conditionalPanel("input.type == 'gamma'", ns = ns,
-                     numericInput(ns("shape"), "Shape of the multipliers of the rate", value = 2, min = 0.01, step = 0.5)),
+    conditionalPanel("input.type == 'random_local'", ns = ns,
+      helpText("Each branch changes its rate with the given probability, and all its descendants keep the new rate until the next change."),
+      numericInput(ns("prob"), "Probability that a branch changes the rate", value = 0.1, min = 0, max = 1, step = 0.05),
+      checkboxInput(ns("multiply"), "A change multiplies the inherited rate (otherwise it replaces it)", value = FALSE)),
+    conditionalPanel("input.type != 'strict'", ns = ns,
+      selectInput(ns("dist"), "Distribution of the multipliers of the rate",
+                  choices = c("Lognormal" = "lognormal", "Gamma" = "gamma", "Exponential" = "exponential")),
+      conditionalPanel("input.dist == 'lognormal'", ns = ns,
+                       numericInput(ns("sd"), "SD of the log multipliers", value = 1, min = 0, step = 0.1)),
+      conditionalPanel("input.dist == 'gamma'", ns = ns,
+                       numericInput(ns("shape"), "Shape of the multipliers", value = 2, min = 0.01, step = 0.5))),
     checkboxInput(ns("spike"), "Division-triggered spikes", value = FALSE),
     conditionalPanel("input.spike", ns = ns,
       helpText("A spike is a burst of evolution at a division. It is only placed at divisions that are nodes of the tree: ",
@@ -363,7 +369,7 @@ clockUI <- function(id, default_rate = 0.15) {
   )
 }
 
-# returns a reactive with list(clock = the clock model (clock_strict() / clock_relaxed(), with or without spike()),
+# returns a reactive with list(clock = the clock model (clock_strict() / clock_relaxed() / clock_random_local(), with or without spike()),
 # code = the same call as R code)
 clockServer <- function(id) {
   moduleServer(id, function(input, output, session) {
@@ -378,18 +384,26 @@ clockServer <- function(id) {
         spk_code <- sprintf(", spike = spike(mean = %s, shape = %s)", fmt_num(input$spike_mean), fmt_num(shape))
       }
       rate <- fmt_num(input$rate)
-      tryCatch(
-        switch(input$type,
-          strict      = list(clock = clock_strict(input$rate, spike = spk),
-                             code = sprintf("clock_strict(%s%s)", rate, spk_code)),
-          lognormal   = { req(input$sd)
-                          list(clock = clock_relaxed(input$rate, "lognormal", sd = input$sd, spike = spk),
-                               code = sprintf('clock_relaxed(%s, "lognormal", sd = %s%s)', rate, fmt_num(input$sd), spk_code)) },
-          gamma       = { req(input$shape)
-                          list(clock = clock_relaxed(input$rate, "gamma", shape = input$shape, spike = spk),
-                               code = sprintf('clock_relaxed(%s, "gamma", shape = %s%s)', rate, fmt_num(input$shape), spk_code)) },
-          exponential = list(clock = clock_relaxed(input$rate, "exponential", spike = spk),
-                             code = sprintf('clock_relaxed(%s, "exponential"%s)', rate, spk_code))),
+      tryCatch({
+        if (input$type == "strict") {
+          return(list(clock = clock_strict(input$rate, spike = spk), code = sprintf("clock_strict(%s%s)", rate, spk_code)))
+        }
+        req(input$dist)
+        par <- switch(input$dist, lognormal = { req(input$sd); list(sd = input$sd) },
+                      gamma = { req(input$shape); list(shape = input$shape) }, exponential = list())
+        par_code <- paste0(sprintf(", %s = %s", names(par), vapply(par, fmt_num, "")), collapse = "")
+        if (input$type == "relaxed") {
+          list(clock = do.call(clock_relaxed, c(list(input$rate, input$dist), par, list(spike = spk))),
+               code = sprintf('clock_relaxed(%s, "%s"%s%s)', rate, input$dist, par_code, spk_code))
+        } else {
+          req(input$prob)
+          multiply <- isTRUE(input$multiply)
+          list(clock = do.call(clock_random_local, c(list(input$rate, input$prob, input$dist), par,
+                                                     list(multiply = multiply, spike = spk))),
+               code = sprintf('clock_random_local(%s, %s, "%s"%s, multiply = %s%s)', rate, fmt_num(input$prob),
+                              input$dist, par_code, multiply, spk_code))
+        }
+      },
         error = function(e) validate(need(FALSE, conditionMessage(e))))
     })
   })

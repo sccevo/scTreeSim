@@ -65,8 +65,12 @@ clock_relaxed <- function(rate = 1, dist = c("lognormal", "gamma", "exponential"
                           spike = NULL) {
   .check_scalar(rate)
   dist <- match.arg(dist)
+  draw <- .multiplier_draw(dist, sd, shape)
+  .clock_model(rate, function(branches) draw(nrow(branches)), spike = spike, dist = dist, sd = sd, shape = shape)
+}
 
-  # each distribution takes its own parameter and no other
+# function(n) drawing n mean-1 multipliers; each distribution takes its own parameter and no other
+.multiplier_draw <- function(dist, sd, shape) {
   needed <- switch(dist, lognormal = "sd", gamma = "shape", exponential = character(0))
   given <- c("sd", "shape")[c(!is.null(sd), !is.null(shape))]
   if (!setequal(given, needed)) {
@@ -75,18 +79,116 @@ clock_relaxed <- function(rate = 1, dist = c("lognormal", "gamma", "exponential"
          ".", call. = FALSE)
   }
 
-  multipliers <- switch(dist,
+  switch(dist,
     lognormal = {
       .check_scalar(sd)
-      function(branches) exp(sd * stats::rnorm(nrow(branches)) - sd^2 / 2)
+      function(n) exp(sd * stats::rnorm(n) - sd^2 / 2)
     },
     gamma = {
       .check_scalar(shape, strict = TRUE)
-      function(branches) stats::rgamma(nrow(branches), shape = shape, rate = shape)
+      function(n) stats::rgamma(n, shape = shape, rate = shape)
     },
-    exponential = function(branches) stats::rexp(nrow(branches))
+    exponential = function(n) stats::rexp(n)
   )
-  .clock_model(rate, multipliers, spike = spike, dist = dist, sd = sd, shape = shape)
+}
+
+
+#' Random local clock
+#'
+#' Rate shifts happen at random branches and are inherited by all descendants until the next
+#' shift (BEAST2 `RandomLocalClockModel`). Each branch except the root edge shifts with probability
+#' `prob`; the shift factor has mean 1 and is drawn as in [clock_relaxed()]. The root edge keeps
+#' the base `rate`. Multipliers have mean 1 and are not normalised. `prob = 0` is the strict clock.
+#'
+#' @param prob probability that a branch shifts the rate, in 0 to 1
+#' @param multiply `FALSE`: a shift replaces the inherited multiplier (BEAST2 default); `TRUE`: it
+#'   multiplies it
+#' @inheritParams clock_relaxed
+#'
+#' @return an object of class `clock_model`, see [clock_tree()]
+#' @family clock models
+#' @export
+clock_random_local <- function(rate = 1, prob, dist = c("lognormal", "gamma", "exponential"), sd = NULL,
+                               shape = NULL, multiply = FALSE, spike = NULL) {
+  .check_scalar(rate)
+  if (!(is.numeric(prob) && length(prob) == 1 && isTRUE(prob >= 0 && prob <= 1))) {
+    stop("`prob` must be a probability between 0 and 1.", call. = FALSE)
+  }
+  dist <- match.arg(dist)
+  draw <- .multiplier_draw(dist, sd, shape)
+
+  multipliers <- function(branches) {
+    shifted <- stats::runif(nrow(branches)) < prob
+    shifted[branches$parent == branches$node] <- FALSE  # the root edge never shifts
+    .inherit_down(branches, shifted, draw(nrow(branches)), multiply)
+  }
+  .clock_model(rate, multipliers, spike = spike, dist = dist, sd = sd, shape = shape, prob = prob, multiply = multiply)
+}
+
+# Multiplier of each branch: 1 at the root edge unless it shifted; a branch that `shifted` takes `value` (times the
+# inherited multiplier if `multiply`), any other branch the multiplier of its parent's branch. Settles one
+# level of the tree per round.
+.inherit_down <- function(branches, shifted, value, multiply = FALSE) {
+  parent_row <- match(branches$parent, branches$node)
+  is_root <- parent_row == seq_along(parent_row)
+  m <- rep(1, nrow(branches))
+  repeat {
+    inherited <- m[parent_row]
+    new_m <- ifelse(shifted, if (multiply) inherited * value else value, inherited)
+    new_m[is_root] <- ifelse(shifted[is_root], value[is_root], 1)
+    if (identical(new_m, m)) return(m)
+    m <- new_m
+  }
+}
+
+
+#' Local clock
+#'
+#' Clades evolve at their own relative rate, inherited by all descendants (BEAST1 local clock,
+#' flexible local clock). A clade is a node (its MRCA) and everything below it. Where clades are
+#' nested the innermost one applies. The multipliers are fixed relative rates, not mean 1: `rate`
+#' is the rate outside the clades.
+#'
+#' @param clades relative rates of the clades (non-negative), named by the node id of the
+#'   clade's MRCA, an internal node, e.g. `c("12" = 3)` (see `ape::getMRCA()`). Node ids belong
+#'   to one tree.
+#' @param stem `FALSE`: the clade's rate starts at the children of the MRCA; `TRUE`: the branch
+#'   ending in the MRCA (the root edge for the root) is included.
+#' @inheritParams clock_strict
+#'
+#' @return an object of class `clock_model`, see [clock_tree()]
+#' @family clock models
+#' @export
+clock_local <- function(rate = 1, clades, stem = FALSE, spike = NULL) {
+  .check_scalar(rate)
+  ids <- suppressWarnings(as.integer(names(clades)))
+  if (!(is.numeric(clades) && length(clades) >= 1 && isTRUE(all(clades >= 0)) && length(ids) == length(clades))) {
+    stop("`clades` must be non-negative numbers named by node ids.", call. = FALSE)
+  }
+
+  multipliers <- function(branches) {
+    parent_row <- match(branches$parent, branches$node)
+    is_root <- parent_row == seq_along(parent_row)
+    if (!all(ids %in% branches$parent[!is_root])) {
+      stop("`clades` must be named by internal nodes of the tree.", call. = FALSE)
+    }
+
+    # outer clades first, so that inner ones overwrite them
+    n_ancestors <- vapply(ids, function(id) {
+      i <- match(id, branches$node); n <- 0
+      while (!is_root[i]) { i <- parent_row[i]; n <- n + 1 }
+      n
+    }, numeric(1))
+    shifted <- rep(FALSE, nrow(branches))
+    value <- rep(1, nrow(branches))
+    for (k in order(n_ancestors)) {
+      rows <- if (stem) match(ids[k], branches$node) else which(branches$parent == ids[k] & !is_root)
+      shifted[rows] <- TRUE
+      value[rows] <- clades[[k]]
+    }
+    .inherit_down(branches, shifted, value)
+  }
+  .clock_model(rate, multipliers, spike = spike, clades = clades, stem = stem)
 }
 
 

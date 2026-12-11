@@ -94,6 +94,46 @@ test_that("exponential multipliers have mean 1 and P(m < 1) = 1 - exp(-1)", {
   expect_within(mean(m < 1), p, tolerance_4se(p, n))
 })
 
+# ---- clock_random_local ----
+
+test_that("clock_random_local validates its arguments", {
+  expect_s3_class(clock_random_local(0.3, prob = 0.2, sd = 0.5), "clock_model")
+  for (bad in list(-0.1, 1.1, NA_real_, c(0.1, 0.2))) expect_error(clock_random_local(prob = bad, sd = 1), "prob")
+  expect_error(clock_random_local(prob = 0.1), "`sd` only")  # distribution rules as in clock_relaxed()
+})
+
+test_that("random local multipliers are redrawn (or multiplied) at shifts and inherited below them", {
+  # seed 1: nodes 1, 2 and 5 shift; node 5 is below the root (never shifts), nodes 1 and 2 are below node 5
+  set.seed(1); shifted <- stats::runif(5) < 0.5; z <- stats::rexp(5)
+  expect_equal(shifted, c(TRUE, TRUE, FALSE, FALSE, TRUE))
+  for (multiply in c(FALSE, TRUE)) {
+    clock <- clock_random_local(prob = 0.5, dist = "exponential", multiply = multiply)
+    below <- if (multiply) z[5] * z[1:2] else z[1:2]
+    expect_equal(withr::with_seed(1, distances(clock)), c(below, 1, 1, z[5]) * lengths,
+                 label = paste("multiply =", multiply))
+  }
+  expect_equal(distances(clock_random_local(0.4, prob = 0, sd = 1)), distances(clock_strict(0.4)))
+})
+
+# ---- clock_local ----
+
+test_that("clock_local validates its clades", {
+  expect_s3_class(clock_local(0.3, c("5" = 2)), "clock_model")
+  for (bad in list(2, c("5" = -1))) expect_error(clock_local(clades = bad), "clades")
+  for (bad in c("3", "9")) expect_error(distances(clock_local(clades = setNames(2, bad))), "internal")  # a tip, not in the tree
+})
+
+test_that("a local clock sets the rate of a clade, innermost clade first, with or without the stem", {
+  # tree: root 4 -> tip 3, node 5 -> tips 1, 2; relative rate 1 outside clades
+  local <- function(clades, stem = FALSE) distances(clock_local(clades = clades, stem = stem)) / lengths
+  expect_equal(local(c("5" = 3)), c(3, 3, 1, 1, 1))
+  expect_equal(local(c("5" = 3), stem = TRUE), c(3, 3, 1, 1, 3))
+  expect_equal(local(c("4" = 2)), c(2, 2, 2, 1, 2))                 # root clade: the root edge only with the stem
+  expect_equal(local(c("4" = 2), stem = TRUE), rep(2, 5))
+  expect_equal(local(c("5" = 3, "4" = 2)), c(3, 3, 2, 1, 2))       # inner replaces outer, no product
+  expect_equal(distances(clock_local(0.4, c("5" = 3))), 0.4 * lengths * c(3, 3, 1, 1, 1))
+})
+
 # ---- clock_tree, distance_tree ----
 
 test_that("the root distance is the root edge, or 0 without one", {
