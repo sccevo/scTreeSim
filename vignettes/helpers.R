@@ -17,12 +17,22 @@ root_type <- function(tree) {
   tree@data$type[tree@data$node == root]
 }
 
+# clock_tree() result with the rate multiplier of every branch (distance / (rate * length), for a
+# clock without spikes) in a `multiplier` column; `rate` = the rate of the clock
+add_multipliers <- function(tree, rate) {
+  df <- tibble::as_tibble(tree)
+  len <- ifelse(df$parent == df$node, tree@phylo$root.edge, df$branch.length)
+  tree@data$multiplier <- (df$distance / (rate * len))[match(tree@data$node, df$node)]
+  tree
+}
+
 # Tree with a time axis (time before present, 0 = present) and marks for the origin and the present.
 #   color: "none", "type" (branches by type; root edge by the root type), "status"
-#          (tips by alive / dead) or "distance" (branches by the `distance` column of a
+#          (tips by alive / dead), "distance" (branches by the `distance` column of a
 #          clock_tree() result; `limits` fixes the colour scale, e.g. to share it between plots)
+#          or "multiplier" (branches by the rate multiplier, see add_multipliers())
 #   pad: extra space on the right (fraction of the plot), e.g. for the barcodes of `plot_barcodes()`
-plot_tree <- function(tree, color = c("none", "type", "status", "distance"), pad = 0.05,
+plot_tree <- function(tree, color = c("none", "type", "status", "distance", "multiplier"), pad = 0.05,
                       tip_size = 1, show_nodes = FALSE, limits = NULL) {
   color <- match.arg(color)
   origin <- tree@phylo$origin
@@ -32,21 +42,31 @@ plot_tree <- function(tree, color = c("none", "type", "status", "distance"), pad
     ggtree::ggtree(tree, ggplot2::aes(color = factor(type)))
   } else if (color == "distance") {
     ggtree::ggtree(tree, ggplot2::aes(color = distance), linewidth = 0.9)
+  } else if (color == "multiplier") {
+    ggtree::ggtree(tree, ggplot2::aes(color = multiplier), linewidth = 0.9)
   } else {
     ggtree::ggtree(tree, color = "black")
   }
   p <- ggtree::revts(p)  # present = 0
 
-  if (color == "distance") {
+  if (color %in% c("distance", "multiplier")) {
     # the root edge as a segment, so that it takes its colour from the same scale
     if (!is.null(tree@phylo$root.edge)) {
       root <- p$data[p$data$node == p$data$parent, ]
       p <- p + ggplot2::geom_segment(
-        data = data.frame(x = root$x - tree@phylo$root.edge, xend = root$x, y = root$y, distance = root$distance),
-        ggplot2::aes(x = x, xend = xend, y = y, yend = y, color = distance), linewidth = 0.9, inherit.aes = FALSE
+        data = data.frame(x = root$x - tree@phylo$root.edge, xend = root$x, y = root$y, value = root[[color]]),
+        ggplot2::aes(x = x, xend = xend, y = y, yend = y, color = value), linewidth = 0.9, inherit.aes = FALSE
       )
     }
-    p <- p + ggplot2::scale_color_viridis_c(name = "distance", limits = limits, end = 0.9)
+    p <- p + if (color == "distance") {
+      ggplot2::scale_color_viridis_c(name = "distance", limits = limits, end = 0.9)
+    } else {
+      # log scale around 1 (the base rate); multipliers beyond the limits take the end colours
+      ggplot2::scale_color_gradient2(name = "rate multiplier", low = "#0072B2", mid = "grey75", high = "#D55E00",
+                                     transform = "log2", midpoint = 1, limits = c(1 / 4, 4),
+                                     breaks = c(1 / 4, 1 / 2, 1, 2, 4), labels = c("1/4", "1/2", "1", "2", "4"),
+                                     oob = scales::squish)
+    }
   } else {
     root_col <- if (color == "type" && has_type) type_cols[[as.character(root_type(tree))]] else "black"
     if (!is.null(tree@phylo$root.edge)) p <- p + ggtree::geom_rootedge(color = root_col)

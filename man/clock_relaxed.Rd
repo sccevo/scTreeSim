@@ -41,6 +41,7 @@ continuously and not normalised. \code{sd = 0} is the strict clock.
 }
 \seealso{
 Other clock models:
+\code{\link[=clock_correlated]{clock_correlated()}},
 \code{\link[=clock_local]{clock_local()}},
 \code{\link[=clock_random_local]{clock_random_local()}},
 \code{\link[=clock_strict]{clock_strict()}},

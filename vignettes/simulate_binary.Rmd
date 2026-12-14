@@ -34,7 +34,7 @@ copy-number or methylation states) along a fixed tree. A simulation has four par
 | part | what it does | arguments / functions |
 |---|---|---|
 | substitution model | how a site changes along a distance | `lambda`, `origin_seq` |
-| clock model | how much distance each branch gets | `clock_strict()`, `clock_relaxed()`, `clock_random_local()`, `clock_local()`, `spike()` |
+| clock model | how much distance each branch gets | `clock_strict()`, `clock_relaxed()`, `clock_correlated()`, `clock_random_local()`, `clock_local()`, `spike()` |
 | site model (optional) | how rates differ between sites | `site_gamma()` |
 | tip error | what is observed at the tips | `alpha` (false positives), `beta` (false negatives) |
 
@@ -135,6 +135,9 @@ A clock model gives every branch, including the root edge, a distance:
 * `clock_relaxed(rate, dist, ...)`: `multiplier * rate * length`, with a multiplier of mean 1 drawn independently
   for every branch (`"lognormal"` with `sd`, `"gamma"` with `shape`, or `"exponential"`), as the
   uncorrelated relaxed clocks of BEAST2.
+* `clock_correlated(rate, sd)`: an autocorrelated relaxed clock. Every branch starts from the multiplier of its
+  parent and takes a lognormal step of mean 1 with variance `sd^2 * length` (Ho et al. 2005), so relatives have
+  similar rates.
 * `clock_random_local(rate, prob, dist, ..., multiply)`: every branch changes its rate with probability `prob`
   (a multiplier of mean 1, drawn as for the relaxed clock) and all its descendants keep that rate until the next
   change, as the random local clock of BEAST2. A change replaces the inherited multiplier, or multiplies it
@@ -143,49 +146,117 @@ A clock model gives every branch, including the root edge, a distance:
 * `spike = spike(mean, shape, by_type)`, added to any of these clocks: a burst of evolution at every cell division,
   added to the distances of both daughter branches.
 
-## Strict and relaxed clocks
+## Relaxed and local clocks
 
-On a single-type tree, colouring the branches (in time) by their distance shows the difference:
+The clocks differ in **which branches share a rate**. We apply them to one single-type tree, with the same base
+rate of 0.15:
 
-```{r single-type, fig.height = 4.5}
+```{r single-type}
 set.seed(3)
 tree1 <- sim_adb_origin_samp(4.5, scale = 0.25, shape = 4, death_prob = 0.1, sampling_prob = 0.6)
 
-set.seed(1)
-ct1_strict <- clock_tree(tree1, clock_strict(0.15))
-ct1_relaxed <- clock_tree(tree1, clock_relaxed(0.15, sd = 1))
-head(ct1_relaxed@data, 3)
+# clade for the local clock: an internal node with about a third of the tips
+sizes <- lengths(ape::prop.part(tree1@phylo))[-1]   # tips below each internal node, root left out
+clade <- ape::Ntip(tree1@phylo) + 1 + which.min(abs(sizes - ape::Ntip(tree1@phylo) / 3))
 
-lim <- c(0, max(ct1_strict@data$distance, ct1_relaxed@data$distance))  # one colour scale for both
-(plot_tree(ct1_strict, color = "distance", limits = lim) + labs(title = "clock_strict(0.15)")) +
-  (plot_tree(ct1_relaxed, color = "distance", limits = lim) + labs(title = "clock_relaxed(0.15, sd = 1)")) +
-  plot_layout(guides = "collect") & theme(legend.position = "bottom")
+clocks <- list(
+  "strict"       = clock_strict(0.15),
+  "relaxed"      = clock_relaxed(0.15, sd = 1),
+  "correlated"   = clock_correlated(0.15, sd = 0.5),
+  "random local" = clock_random_local(0.15, prob = 0.1, sd = 1),
+  "local"        = clock_local(0.15, clades = setNames(3, clade))
+)
+set.seed(12)
+ct1 <- lapply(clocks, function(clock) clock_tree(tree1, clock))
+head(ct1$correlated@data, 3)
 ```
 
 `clock_tree()` adds a `distance` column (one value per node, for the branch ending in it; the root's value
-belongs to the root edge) and keeps the branch lengths in time. Under the strict clock the distance follows the
-length of a branch; under the relaxed clock, branches of the same length evolve by very different
-amounts.
+belongs to the root edge) and keeps the branch lengths in time.
 
-## Local clocks
+The `sd` of the two relaxed clocks does not mean the same. For `clock_relaxed()` it is the spread of the log
+multiplier of every branch. For `clock_correlated()` the spread grows with the time `t` since the origin, as
+`sd * sqrt(t)`: here `sd = 0.5` gives a spread of about 1 near the tips, comparable to `sd = 1` of the relaxed
+clock.
 
-Under a random local clock the rate changes at a few branches and whole subtrees inherit the change; under a
-local clock the changes are put at chosen clades.
+### Rates on the tree
 
-```{r local, fig.height = 4.5}
-phy <- tree1@phylo
-sizes <- lengths(ape::prop.part(phy))[-1]                                   # tips below each internal node, root left out
-clade <- ape::Ntip(phy) + 1 + which.min(abs(sizes - ape::Ntip(phy) / 3))   # an internal node with about a third of the tips
+The rate multiplier of a branch is its distance divided by `rate * length` (1 everywhere under the strict clock):
 
-set.seed(1)
-ct1_random_local <- clock_tree(tree1, clock_random_local(0.15, prob = 0.1, sd = 1))
-ct1_local <- clock_tree(tree1, clock_local(0.15, clades = setNames(3, clade)))
-
-lim <- c(0, max(ct1_random_local@data$distance, ct1_local@data$distance))
-(plot_tree(ct1_random_local, color = "distance", limits = lim) + labs(title = "clock_random_local(0.15, 0.1, sd = 1)")) +
-  (plot_tree(ct1_local, color = "distance", limits = lim) + labs(title = "clock_local(0.15, c(`clade` = 3))")) +
-  plot_layout(guides = "collect") & theme(legend.position = "bottom")
+```{r multipliers, fig.height = 8}
+plots <- lapply(names(clocks)[-1], function(name) {
+  plot_tree(add_multipliers(ct1[[name]], rate = 0.15), color = "multiplier") + labs(title = name)
+})
+wrap_plots(plots, ncol = 2, guides = "collect") & theme(legend.position = "bottom")
 ```
+
+* **relaxed**: fast and slow branches are scattered over the tree; a fast branch often has slow daughters.
+* **correlated**: the rate drifts, so neighbouring branches look alike and whole lineages turn fast or slow.
+* **random local**: the rate jumps on a few branches and is inherited unchanged until the next jump.
+* **local**: one jump, on the clade that we chose (`clock_local()` is not random).
+
+Plotting the multiplier of every branch against that of its parent shows the same. Points on the dashed line are
+branches that inherit the rate exactly:
+
+```{r parent-child, fig.height = 3}
+pairs <- do.call(rbind, lapply(c("relaxed", "correlated", "random local"), function(name) {
+  df <- tibble::as_tibble(add_multipliers(ct1[[name]], rate = 0.15))
+  child <- df[df$parent != df$node, ]
+  data.frame(clock = name, parent = df$multiplier[match(child$parent, df$node)], child = child$multiplier)
+}))
+pairs$clock <- factor(pairs$clock, levels = unique(pairs$clock))
+
+ggplot(pairs, aes(parent, child)) +
+  geom_abline(linetype = "dashed", color = "grey50") +
+  geom_point(alpha = 0.6) +
+  scale_x_log10() +
+  scale_y_log10() +
+  facet_wrap(~ clock) +
+  coord_fixed() +
+  labs(x = "multiplier of the parent branch", y = "multiplier of the branch") +
+  theme_bw()
+```
+
+### Distances from the origin
+
+The mutations of a cell depend on the total distance from the origin to its tip:
+
+```{r single-distance-trees, fig.height = 8}
+lim <- c(0, max(sapply(ct1, function(ct) {
+  max(ape::node.depth.edgelength(distance_tree(ct)@phylo)) + distance_tree(ct)@phylo$root.edge
+})))
+plots <- lapply(names(ct1), function(name) {
+  plot_distance_tree(ct1[[name]], color = "none") + coord_cartesian(xlim = lim) + labs(title = name)
+})
+wrap_plots(plots, ncol = 2)
+```
+
+Under the strict clock all cells end at the same distance. Under the relaxed clock, the cells that end far from
+the others mostly owe this to one long, fast branch. Under the correlated clock, lineages stay fast or slow over
+several branches, and under the local clocks a whole clade shares exactly the same rate.
+
+One draw can be unusual, so we repeat each random clock 500 times and compare the coefficient of variation (sd /
+mean) of the tip distances, and the correlation of the log multipliers of two sister branches:
+
+```{r repeated-draws}
+sisters <- tree1@phylo$edge[tree1@phylo$edge[, 1] == clade, 2]  # the two daughter branches of one node
+set.seed(2)
+repeated <- sapply(clocks[c("relaxed", "correlated", "random local")], function(clock) {
+  draws <- replicate(500, {
+    ct <- clock_tree(tree1, clock)
+    tips <- ape::node.depth.edgelength(distance_tree(ct)@phylo)[seq_len(ape::Ntip(tree1@phylo))] +
+      distance_tree(ct)@phylo$root.edge
+    m <- tibble::as_tibble(add_multipliers(ct, rate = 0.15))
+    c(cv = sd(tips) / mean(tips), log(m$multiplier[match(sisters, m$node)]))
+  })
+  c("cv of tip distances" = mean(draws[1, ]), "correlation of sisters" = cor(draws[2, ], draws[3, ]))
+})
+round(repeated, 2)
+```
+
+With these parameters the tip distances of the relaxed and the correlated clock are about equally spread, but
+only inherited rates make sister branches alike. The random local clock varies less here, because with
+`prob = 0.1` most branches never change the base rate.
 
 ## Spikes at divisions
 
@@ -356,8 +427,10 @@ For diploid nucleotide genotypes with the same clock models, see `sim_gt16_nt_di
 # Choosing a clock
 
 * **Strict** (`clock_strict()`): all lineages evolve at the same rate, e.g. a constant mutation rate per time.
-* **Relaxed** (`clock_relaxed()`): rates vary between branches, e.g. lineages with different mutation rates;
-  `sd` (lognormal) or `shape` (gamma) set how much.
+* **Relaxed** (`clock_relaxed()`): rates vary independently between branches, e.g. short-lived fluctuations that
+  daughter cells do not inherit; `sd` (lognormal) or `shape` (gamma) set how much.
+* **Correlated relaxed** (`clock_correlated()`): rates are inherited and drift gradually, e.g. repair or
+  replication fidelity that changes slowly along a lineage; `sd` sets how fast.
 * **Random local** (`clock_random_local()`): a rate change is inherited by a whole subtree, e.g. a subclone that
   gains or loses DNA repair; `prob` sets how often it happens.
 * **Local** (`clock_local()`): a known clade has its own rate.

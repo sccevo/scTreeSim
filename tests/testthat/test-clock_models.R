@@ -94,6 +94,57 @@ test_that("exponential multipliers have mean 1 and P(m < 1) = 1 - exp(-1)", {
   expect_within(mean(m < 1), p, tolerance_4se(p, n))
 })
 
+# ---- clock_correlated ----
+
+test_that("clock_correlated validates its arguments", {
+  expect_s3_class(clock_correlated(0.3, sd = 0.5), "clock_model")
+  expect_equal(clock_correlated(0.3, sd = 0.5)[c("rate", "sd")], list(rate = 0.3, sd = 0.5))
+  expect_error(clock_correlated(), "sd")
+  expect_error(clock_correlated(-1, sd = 0.5), "rate")
+  for (bad in list(-0.1, NA_real_, Inf, c(0.1, 0.2), "0.5")) expect_error(clock_correlated(sd = bad), "sd")
+})
+
+test_that("correlated multipliers accumulate one lognormal step per branch from the origin", {
+  sd <- 0.5
+  clock <- clock_correlated(0.4, sd = sd)
+  set.seed(1)
+  s <- exp(sd * sqrt(lengths) * stats::rnorm(5) - sd^2 * lengths / 2)
+  # paths from the origin: root 4 (root edge) -> 3 and 5; 5 -> 1 and 2
+  m <- c(s[4] * s[5] * s[1], s[4] * s[5] * s[2], s[4] * s[3], s[4], s[4] * s[5])
+  expect_equal(withr::with_seed(1, distances(clock)), 0.4 * lengths * m)
+
+  # without a root edge the root's children start from 1
+  no_stem <- tree
+  no_stem@phylo$root.edge <- NULL
+  m <- c(s[5] * s[1], s[5] * s[2], s[3], 1, s[5])
+  expect_equal(withr::with_seed(1, distances(clock, no_stem)), 0.4 * c(1, 1, 1.5, 0, 0.5) * m)
+
+  expect_equal(distances(clock_correlated(0.4, sd = 0)), distances(clock_strict(0.4)))
+  withr::local_seed(2)
+  expect_false(isTRUE(all.equal(distances(clock), distances(clock))))  # new draw per call
+})
+
+test_that("correlated log multipliers have variance sd^2 * time and covary up to the split", {
+  sd <- 0.5
+  n <- 4000
+  x <- withr::with_seed(7, t(log(replicate(n, distances(clock_correlated(sd = sd)) / lengths))))
+  t_end <- c(2, 2, 2, 0.5, 1)  # time from the origin to the end of each branch
+  v <- sd^2 * t_end
+  expect_within(colMeans(exp(x)), 1, 4 * sqrt((exp(v) - 1) / n))
+  expect_within(colMeans(x), -v / 2, 4 * sqrt(v / n))
+  expect_within(apply(x, 2, stats::var), v, 4 * v * sqrt(2 / n))
+  # tips 1, 2 split at time 1; tips 1, 3 split at time 0.5
+  tol <- function(shared) 4 * sqrt((sd^4 * 2 * 2 + shared^2) / n)
+  expect_within(stats::cov(x[, 1], x[, 2]), sd^2 * 1, tol(sd^2 * 1))
+  expect_within(stats::cov(x[, 1], x[, 3]), sd^2 * 0.5, tol(sd^2 * 0.5))
+})
+
+test_that("correlated spikes are added to the clock distance and not scaled", {
+  plain <- withr::with_seed(8, distances(clock_correlated(0.4, sd = 0.5)))
+  spiked <- withr::with_seed(8, distances(clock_correlated(0.4, sd = 0.5, spike = spike(0.1))))
+  expect_equal(spiked - plain, c(0.1, 0.1, 0.1, 0, 0.1))
+})
+
 # ---- clock_random_local ----
 
 test_that("clock_random_local validates its arguments", {

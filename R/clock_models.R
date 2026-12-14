@@ -93,6 +93,48 @@ clock_relaxed <- function(rate = 1, dist = c("lognormal", "gamma", "exponential"
 }
 
 
+#' Correlated relaxed clock
+#'
+#' Related branches evolve at similar rates: each branch starts from the multiplier of its parent's
+#' branch and takes a lognormal step with variance `sd^2 * length`, where `length` is its own length
+#' in time (autocorrelated lognormal clock, Ho et al. 2005):
+#' `log m ~ N(log m_parent - sd^2 * length / 2, sd^2 * length)`.
+#' The evolutionary distance of the branch is `m * rate * length`. Each call of [clock_tree()] is a
+#' new draw.
+#'
+#' The origin has multiplier 1, so the root edge takes the first step and the whole tree inherits it;
+#' without a root edge the root's children start from 1. Every branch has a mean multiplier of 1 over
+#' draws, but branches change together, so the mean over the tree of one draw can be well above or
+#' below 1 (it is not normalised).
+#'
+#' The variance of the log multiplier is `sd^2 * t`, with `t` the time from the origin, so `sd`
+#' depends on the time units of the tree. On tall trees most lineages slow down while a few become
+#' very fast. `sd = 0` is the strict clock.
+#'
+#' On collapsed trees (`collapse = TRUE`) a merged branch takes one multiplier instead of one per
+#' segment, so its distance varies more.
+#'
+#' @param rate substitutions per site per unit of time at the origin and on average on each branch,
+#'   non-negative
+#' @param sd standard deviation of the change of the log multiplier per square root of a time unit,
+#'   non-negative
+#' @inheritParams clock_strict
+#'
+#' @return an object of class `clock_model`, see [clock_tree()]
+#' @family clock models
+#' @export
+clock_correlated <- function(rate = 1, sd, spike = NULL) {
+  .check_scalar(rate)
+  .check_scalar(sd)
+  multipliers <- function(branches) {
+    n <- nrow(branches)
+    step <- exp(sd * sqrt(branches$length) * stats::rnorm(n) - sd^2 * branches$length / 2)
+    .inherit_down(branches, rep(TRUE, n), step, multiply = TRUE)
+  }
+  .clock_model(rate, multipliers, spike = spike, sd = sd)
+}
+
+
 #' Random local clock
 #'
 #' Rate shifts happen at random branches and are inherited by all descendants until the next

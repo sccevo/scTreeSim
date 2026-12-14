@@ -41,6 +41,7 @@ the base \code{rate}. Multipliers have mean 1 and are not normalised. \code{prob
 }
 \seealso{
 Other clock models:
+\code{\link[=clock_correlated]{clock_correlated()}},
 \code{\link[=clock_local]{clock_local()}},
 \code{\link[=clock_relaxed]{clock_relaxed()}},
 \code{\link[=clock_strict]{clock_strict()}},

@@ -377,14 +377,19 @@ clockUI <- function(id, default_rate = 0.15) {
     helpText("This tab draws its own clock, independent of the other tabs. The draw depends on the random seed of the tab: ",
              "two tabs with the same seed and the same clock settings get the same draw."),
     selectInput(ns("type"), "Clock model",
-                choices = c("Strict" = "strict", "Relaxed" = "relaxed", "Random local" = "random_local")),
+                choices = c("Strict" = "strict", "Relaxed" = "relaxed", "Correlated relaxed" = "correlated",
+                            "Random local" = "random_local")),
     numericInput(ns("rate"), "Rate (expected substitutions per site per unit of time)", value = default_rate,
                  min = 0, step = 0.05),
     conditionalPanel("input.type == 'random_local'", ns = ns,
       helpText("Each branch changes its rate with the given probability, and all its descendants keep the new rate until the next change."),
       numericInput(ns("prob"), "Probability that a branch changes the rate", value = 0.1, min = 0, max = 1, step = 0.05),
       checkboxInput(ns("multiply"), "A change multiplies the inherited rate (otherwise it replaces it)", value = FALSE)),
-    conditionalPanel("input.type != 'strict'", ns = ns,
+    conditionalPanel("input.type == 'correlated'", ns = ns,
+      helpText("Each branch starts from the rate of its parent and drifts, so related branches have similar rates. The spread of the ",
+               "log rates grows with the time since the origin, as SD x sqrt(time)."),
+      numericInput(ns("corr_sd"), "SD of the change of the log rate per square root of a time unit", value = 0.5, min = 0, step = 0.1)),
+    conditionalPanel("input.type == 'relaxed' || input.type == 'random_local'", ns = ns,
       selectInput(ns("dist"), "Distribution of the multipliers of the rate",
                   choices = c("Lognormal" = "lognormal", "Gamma" = "gamma", "Exponential" = "exponential")),
       conditionalPanel("input.dist == 'lognormal'", ns = ns,
@@ -404,7 +409,8 @@ clockUI <- function(id, default_rate = 0.15) {
   )
 }
 
-# returns a reactive with list(clock = the clock model (clock_strict() / clock_relaxed() / clock_random_local(), with or without spike()),
+# returns a reactive with list(clock = the clock model (clock_strict() / clock_relaxed() / clock_correlated() /
+# clock_random_local(), with or without spike()),
 # code = the same call as R code)
 clockServer <- function(id) {
   moduleServer(id, function(input, output, session) {
@@ -422,6 +428,11 @@ clockServer <- function(id) {
       tryCatch({
         if (input$type == "strict") {
           return(list(clock = clock_strict(input$rate, spike = spk), code = sprintf("clock_strict(%s%s)", rate, spk_code)))
+        }
+        if (input$type == "correlated") {
+          req(input$corr_sd)
+          return(list(clock = clock_correlated(input$rate, input$corr_sd, spike = spk),
+                      code = sprintf("clock_correlated(%s, sd = %s%s)", rate, fmt_num(input$corr_sd), spk_code)))
         }
         req(input$dist)
         par <- switch(input$dist, lognormal = { req(input$sd); list(sd = input$sd) },

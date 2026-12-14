@@ -29,6 +29,7 @@ is the rate outside the clades.
 }
 \seealso{
 Other clock models:
+\code{\link[=clock_correlated]{clock_correlated()}},
 \code{\link[=clock_random_local]{clock_random_local()}},
 \code{\link[=clock_relaxed]{clock_relaxed()}},
 \code{\link[=clock_strict]{clock_strict()}},

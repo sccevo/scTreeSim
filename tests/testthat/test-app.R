@@ -94,6 +94,14 @@ test_that("the script of the app reproduces what it showed, with any number of t
     expect_equal(nrow(counts_sim()$truth), 12)
     expect_true("phi" %in% names(counts_sim()$truth))
     expect_equal(nrow(cell_sizes_table(counts_sim())), 25)
+
+    # the correlated relaxed clock, which set_layers() does not use
+    session$setInputs("bin_clock-type" = "correlated", "bin_clock-corr_sd" = 0.7, sim_bin = 2)
+    script <- script_text()
+    expect_match(script, "clock_correlated(0.15, sd = 0.7, spike = spike(", fixed = TRUE)
+    env <- new.env()
+    eval(parse(text = script), env)
+    expect_identical(env$bin, bin_sim()$bin)
   })
 })
 
