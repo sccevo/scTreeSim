@@ -172,11 +172,11 @@ test_that("alpha and beta flip tip states only", {
 
   zeros <- sim(0L)
   expect_true(all(zeros[4:5, ] == "0"))
-  for (tip in 1:3) expect_within(mean(zeros[tip, ] == "1"), beta, tolerance_4se(beta, l))
+  for (tip in 1:3) expect_within(mean(zeros[tip, ] == "1"), alpha, tolerance_4se(alpha, l))
 
   ones <- sim(1L)
   expect_true(all(ones[4:5, ] == "1"))
-  for (tip in 1:3) expect_within(mean(ones[tip, ] == "0"), alpha, tolerance_4se(alpha, l))
+  for (tip in 1:3) expect_within(mean(ones[tip, ] == "0"), beta, tolerance_4se(beta, l))
 })
 
 test_that("alpha = beta = 1 flips every tip site", {

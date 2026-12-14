@@ -73,11 +73,11 @@ RawVector sim_binary_cpp(IntegerVector parent, IntegerVector child, NumericVecto
 
 // [[Rcpp::export]]
 RawVector add_error_binary_cpp(RawVector states, int n_tips, double alpha, double beta) {
-  // `states` with errors at the tips (nodes 1..n_tips): alpha false negative, beta false positive rate
+  // `states` with errors at the tips (nodes 1..n_tips): alpha false positive, beta false negative probability
   if (alpha == 0 && beta == 0) return states;  // nothing to change, skip the copy
   RawVector out = clone(states);
   const int n_sites = Rf_nrows(out);
-  const double p[2] = {beta, alpha};
+  const double p[2] = {alpha, beta};
   for (int i = 0; i < n_tips; i++) flip_sites(RAW(out) + (size_t) i * n_sites, n_sites, p);
   return out;
 }

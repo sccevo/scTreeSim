@@ -36,9 +36,9 @@ sim_binary(
 \item{site}{a site model for rate variation across sites, see \code{\link[=site_gamma]{site_gamma()}}, with the rates drawn
 per sequence; \code{NULL} (default) = all sites evolve at the same rate}
 
-\item{alpha}{false negative rate (P(observed 0 | true 1))}
+\item{alpha}{false positive probability (P(observed 1 | true 0))}
 
-\item{beta}{false positive rate (P(observed 1 | true 0))}
+\item{beta}{false negative probability (P(observed 0 | true 1))}
 
 \item{write_as_string}{if \code{TRUE} (default), each sequence is returned as one string per node;
 if \code{FALSE}, as a node x site data frame}

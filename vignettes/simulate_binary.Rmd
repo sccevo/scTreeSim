@@ -36,7 +36,7 @@ copy-number or methylation states) along a fixed tree. A simulation has four par
 | substitution model | how a site changes along a distance | `lambda`, `origin_seq` |
 | clock model | how much distance each branch gets | `clock_strict()`, `clock_relaxed()`, `clock_random_local()`, `clock_local()`, `spike()` |
 | site model (optional) | how rates differ between sites | `site_gamma()` |
-| tip error | what is observed at the tips | `alpha` (false negatives), `beta` (false positives) |
+| tip error | what is observed at the tips | `alpha` (false positives), `beta` (false negatives) |
 
 The clock turns branch lengths in time into **evolutionary distances**, in expected substitutions
 per site. `clock_tree()` draws the distances and stores them in the tree, so that several simulations
@@ -301,8 +301,8 @@ Invariant sites stay 0 in all cells, while the fast sites are close to saturatio
 
 # Error at the tips
 
-`alpha` and `beta` are the probabilities of observing a 0 for a true 1 (false negative) and a 1 for a true 0
-(false positive). They act at the tips only, after evolution, so the internal nodes keep their true
+`alpha` and `beta` are the probabilities of observing a 1 for a true 0 (false positive) and a 0 for a true 1
+(false negative). They act at the tips only, after evolution, so the internal nodes keep their true
 states and errors are not inherited. Error is drawn after the sequences, so with the same seed the true
 sequences are the same with and without error:
 
@@ -310,7 +310,7 @@ sequences are the same with and without error:
 set.seed(4)
 true <- sim_binary(ct_strict, n_sites = 100, clock = NULL)
 set.seed(4)
-observed <- sim_binary(ct_strict, n_sites = 100, clock = NULL, alpha = 0.1, beta = 0.05)
+observed <- sim_binary(ct_strict, n_sites = 100, clock = NULL, alpha = 0.05, beta = 0.1)
 plot_binary(ct_strict, observed, errors = true, color = "none")
 ```
 

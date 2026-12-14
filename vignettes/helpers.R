@@ -139,7 +139,7 @@ plot_barcodes <- function(tree, bc, n_edits, color = "type", missing_state = "-"
 # ---- binary sequences ----
 
 # error colours differ from the type colours (palette[1:2])
-binary_cols <- c("0" = "white", "1" = "black", "false positive" = palette[[4]], "false negative" = palette[[3]])
+binary_cols <- c("0" = "white", "1" = "black", "false positive" = palette[[3]], "false negative" = palette[[4]])
 
 # Tree with branch lengths in expected substitutions per site (distance_tree() of a clock_tree() result),
 # coloured by type as in plot_tree(), with the origin at 0. No present mark: the tips are not aligned

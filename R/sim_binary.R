@@ -22,8 +22,8 @@
 #'   `NULL` = use the `distance` column of `tree` (see [clock_tree()])
 #' @param site a site model for rate variation across sites, see [site_gamma()], with the rates drawn
 #'   per sequence; `NULL` (default) = all sites evolve at the same rate
-#' @param alpha false negative rate (P(observed 0 | true 1))
-#' @param beta false positive rate (P(observed 1 | true 0))
+#' @param alpha false positive probability (P(observed 1 | true 0))
+#' @param beta false negative probability (P(observed 0 | true 1))
 #' @param write_as_string if `TRUE` (default), each sequence is returned as one string per node;
 #'   if `FALSE`, as a node x site data frame
 #'

@@ -698,7 +698,7 @@ plot_sim_sizes_panel <- function(plots) {
 })
 .error_shapes <- c("one allele" = 16, "het -> hom" = 1, "both alleles" = 4)
 .error_labels <- c("one allele" = "One allele", "het -> hom" = "Heterozygous to homozygous", "both alleles" = "Both alleles")
-.binary_cols <- c("0" = "white", "1" = "black", "false positive" = "#D55E00", "false negative" = "#009E73")
+.binary_cols <- c("0" = "white", "1" = "black", "false positive" = "#009E73", "false negative" = "#D55E00")
 .binary_labels <- c("0" = "0", "1" = "1", "false positive" = "False positive", "false negative" = "False negative")
 .unedited_col <- "#F2F2F2"
 .missing_col <- "#CC79A7"
