@@ -102,24 +102,28 @@ snv_code <- function(p) {
   paste(c(sprintf("set.seed(%s)", fmt_num(p$seed)),
           sprintf("clock <- %s", p$clock),
           "ct <- clock_tree(tree, clock)  # one draw of the clock, shared by all sites",
+          if (!is.null(p$site)) sprintf("site <- %s", p$site),
           sprintf("nuc_freq <- %s", fmt_vec(p$pi_raw)), "nuc_freq <- nuc_freq / sum(nuc_freq)",
           origin,
-          sprintf("snv <- sim_gt16_nt_diploid(ct, n_sites = %s, rates = %s, pi = nuc_freq,\n                            origin_seq = origin_seq, clock = NULL, epsilon = %s, delta = %s)",
-                  fmt_num(p$n_sites), fmt_vec(p$rates), fmt_num(p$epsilon), fmt_num(p$delta)),
+          sprintf("snv <- sim_gt16_nt_diploid(ct, n_sites = %s, rates = %s, pi = nuc_freq,\n                            origin_seq = origin_seq, clock = NULL, %sepsilon = %s, delta = %s)",
+                  fmt_num(p$n_sites), fmt_vec(p$rates), if (is.null(p$site)) "" else "site = site, ", fmt_num(p$epsilon),
+                  fmt_num(p$delta)),
           "# plot_sim_snv(ct, snv)"), collapse = "\n")
 }
 
 bin_code <- function(p) {
   call <- function(var, alpha, beta) {
     c(sprintf("set.seed(%s)  # the error is drawn after the sequence: the same seed gives the same true sequence", fmt_num(p$seed + 1)),
-      sprintf("%s <- sim_binary(ct, n_sites = %s, n_sequences = %s, lambda = %s,\n                  origin_seq = origin_seq, clock = NULL, alpha = %s, beta = %s)",
-              var, fmt_num(p$n_sites), fmt_num(p$n_sequences), fmt_num(p$lambda), fmt_num(alpha), fmt_num(beta)))
+      sprintf("%s <- sim_binary(ct, n_sites = %s, n_sequences = %s, lambda = %s,\n                  origin_seq = origin_seq, clock = NULL, %salpha = %s, beta = %s)",
+              var, fmt_num(p$n_sites), fmt_num(p$n_sequences), fmt_num(p$lambda), if (is.null(p$site)) "" else "site = site, ",
+              fmt_num(alpha), fmt_num(beta)))
   }
   origin <- switch(p$origin, random = "origin_seq <- NULL  # drawn from the equilibrium", zeros = sprintf("origin_seq <- rep(0L, %s)", fmt_num(p$n_sites)),
                    ones = sprintf("origin_seq <- rep(1L, %s)", fmt_num(p$n_sites)),
                    custom = sprintf('origin_seq <- as.integer(strsplit("%s", "")[[1]])  # a custom sequence', p$custom_seq))
   true <- if ((p$alpha > 0 || p$beta > 0) && p$n_sequences == 1) c("# the same sequence without the error", call("bin_true", 0, 0))
-  paste(c(sprintf("set.seed(%s)", fmt_num(p$seed)), sprintf("clock <- %s", p$clock), "ct <- clock_tree(tree, clock)", origin,
+  paste(c(sprintf("set.seed(%s)", fmt_num(p$seed)), sprintf("clock <- %s", p$clock), "ct <- clock_tree(tree, clock)",
+          if (!is.null(p$site)) sprintf("site <- %s", p$site), origin,
           call("bin", p$alpha, p$beta), true, "# plot_sim_binary(ct, bin)"), collapse = "\n")
 }
 
@@ -328,6 +332,37 @@ priorServer <- function(id, defaults, min_lower = -Inf) {
       upper <- if (is.null(input$upper) || is.na(input$upper)) Inf else input$upper
       tryCatch(do.call(sim_prior, c(list(family), pars, list(lower = max(lower, min_lower), upper = upper))),
                error = function(e) validate(need(FALSE, conditionMessage(e))))
+    })
+  })
+}
+
+# ======================================================================================================
+# Site model module (mutations and binary trait)
+# ======================================================================================================
+
+siteUI <- function(id) {
+  ns <- NS(id)
+  tagList(
+    checkboxInput(ns("use"), "Gamma rate variation across sites", value = FALSE),
+    conditionalPanel("input.use", ns = ns,
+      helpText("Each site falls into one of the rate categories of a gamma distribution, or is invariant."),
+      numericInput(ns("shape"), "Shape (smaller = more variation)", value = 0.5, min = 0.01, step = 0.1),
+      numericInput(ns("ncat"), "Number of rate categories", value = 4, min = 1, step = 1),
+      numericInput(ns("prop_invariant"), "Proportion of invariant sites", value = 0, min = 0, max = 0.99, step = 0.05))
+  )
+}
+
+# returns a reactive with the site_gamma() call as R code, NULL without rate variation
+siteServer <- function(id) {
+  moduleServer(id, function(input, output, session) {
+    reactive({
+      if (!isTRUE(input$use)) return(NULL)
+      validate(need(!anyNA(c(input$shape, input$ncat, input$prop_invariant)), "All site model parameters must be filled in."))
+      # checks the values
+      tryCatch(site_gamma(input$shape, input$ncat, input$prop_invariant),
+               error = function(e) validate(need(FALSE, conditionMessage(e))))
+      sprintf("site_gamma(shape = %s, ncat = %s, prop_invariant = %s)",
+              fmt_num(input$shape), fmt_num(input$ncat), fmt_num(input$prop_invariant))
     })
   })
 }
@@ -664,6 +699,7 @@ ui <- page_navbar(
         hr(),
         h6("Clock"),
         clockUI("snv_clock"),
+        siteUI("snv_site"),
         hr(),
         h6("Sequencing error at the tips"),
         numericInput("snv_epsilon", "ε: amplification and sequencing error", value = 0, min = 0, max = 1, step = 0.05),
@@ -706,6 +742,7 @@ ui <- page_navbar(
         hr(),
         h6("Clock"),
         clockUI("bin_clock"),
+        siteUI("bin_site"),
         hr(),
         h6("Error at the tips"),
         numericInput("bin_alpha", "α: false negative rate (1 read as 0)", value = 0, min = 0, max = 1, step = 0.05),
@@ -1092,6 +1129,7 @@ server <- function(input, output, session) {
   }
 
   snv_clock <- clockServer("snv_clock")
+  snv_site <- siteServer("snv_site")
 
   # what the app understood of the custom sequence at the origin
   custom_info <- function(x, valid, what) {
@@ -1121,7 +1159,7 @@ server <- function(input, output, session) {
            "ε and δ must be probabilities.")
     )
     clock <- snv_clock()
-    code <- snv_code(list(seed = input$snv_seed, clock = clock$code, n_sites = n_sites, rates = rates, pi_raw = pi_raw,
+    code <- snv_code(list(seed = input$snv_seed, clock = clock$code, site = snv_site(), n_sites = n_sites, rates = rates, pi_raw = pi_raw,
                           origin = input$snv_origin, custom_seq = custom_seq, epsilon = input$snv_epsilon, delta = input$snv_delta))
     withProgress(message = "Simulating mutations...", value = 0.5, {
       tryCatch({
@@ -1148,6 +1186,7 @@ server <- function(input, output, session) {
 
   # ---- Binary trait (binary sites) -------------------------------------------------------------
   bin_clock <- clockServer("bin_clock")
+  bin_site <- siteServer("bin_site")
 
   bin_sim <- eventReactive(input$sim_bin, {
     tr <- tree_sim()
@@ -1166,7 +1205,7 @@ server <- function(input, output, session) {
     clock <- bin_clock()
     # the true sequence can only be recovered for one sequence: with several, the error draws of one sequence shift the
     # random numbers of the next
-    code <- bin_code(list(seed = input$bin_seed, clock = clock$code, n_sites = n_sites,
+    code <- bin_code(list(seed = input$bin_seed, clock = clock$code, site = bin_site(), n_sites = n_sites,
                           n_sequences = input$bin_n_sequences, lambda = input$bin_lambda, origin = input$bin_origin, custom_seq = custom_seq,
                           alpha = input$bin_alpha, beta = input$bin_beta))
     withProgress(message = "Simulating the binary trait...", value = 0.5, {

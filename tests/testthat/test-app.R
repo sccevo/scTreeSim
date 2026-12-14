@@ -35,6 +35,8 @@ set_layers <- function(session) {
                     "bin_clock-spike_mean" = 0.05, "bin_clock-spike_fixed" = FALSE, "bin_clock-spike_shape" = 2,
                     bin_seed = 3, bin_n_sites = 15, bin_n_sequences = 1, bin_lambda = 1, bin_origin = "random",
                     bin_alpha = 0.1, bin_beta = 0.1)
+  session$setInputs("snv_site-use" = TRUE, "snv_site-shape" = 0.5, "snv_site-ncat" = 4, "snv_site-prop_invariant" = 0,
+                    "bin_site-use" = TRUE, "bin_site-shape" = 1, "bin_site-ncat" = 3, "bin_site-prop_invariant" = 0.2)
   session$setInputs(bc_seed = 4, bc_model = "generic", bc_probs_source = "fixed", bc_edit_probs = "0.5, 0.3, 0.2", bc_edit_rate = 1,
                     bc_silencing_rate = 0.01, bc_dropout_prob = 0.05, bc_n_barcodes = 2, bc_n_sites = 4,
                     bc_sequential = TRUE, bc_profile = "decay", bc_half_life = 1, bc_by_type = TRUE)
@@ -80,6 +82,7 @@ test_that("the script of the app reproduces what it showed, with any number of t
     expect_match(script, "set.seed(1)", fixed = TRUE)
     expect_match(script, "set.seed(5)", fixed = TRUE)
     expect_match(script, "sim_adb_ntaxa_samp", fixed = TRUE)
+    expect_match(script, "site <- site_gamma(shape = 1, ncat = 3, prop_invariant = 0.2)", fixed = TRUE)
     # the parameters of the genes are drawn in the script, not saved in it
     expect_match(script, "sim_gene_params(tree, n_genes = 12", fixed = TRUE)
     expect_match(script, 'alpha = sim_prior("exponential", rate = 1, lower = 0.1)', fixed = TRUE)

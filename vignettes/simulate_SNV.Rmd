@@ -31,12 +31,13 @@ source("helpers.R")  # plotting helpers of the vignettes: plot_tree(), plot_alle
 `sim_gt16_nt_diploid()` evolves diploid single-nucleotide variants (SNVs) along a fixed tree under the
 GT16 model of CellPhy (Kozlov et al., 2022), with the sequencing error model of phylonco (Chen et al., 2022).
 Every site carries a **genotype** of two nucleotides, one per allele. Genotypes are phased: the 16 states are
-the ordered pairs `AA, AC, ..., TT`, so `AC` and `CA` are different states. A simulation has three parts:
+the ordered pairs `AA, AC, ..., TT`, so `AC` and `CA` are different states. A simulation has four parts:
 
 | part | what it does | arguments / functions |
 |---|---|---|
 | substitution model | how a genotype changes along a distance | `rates`, `pi`, `origin_seq` or `n_sites` |
 | clock model | how much distance each branch gets | `clock_strict()`, `clock_relaxed()`, `spike()` |
+| site model (optional) | how rates differ between sites | `site_gamma()` |
 | tip error | what is observed at the tips | `epsilon` (amplification and sequencing error), `delta` (allelic dropout) |
 
 The clock models are the same as for `sim_binary()` (see `vignette("simulate_binary")`). The output is
@@ -148,6 +149,19 @@ snv_spike <- sim_gt16_nt_diploid(ct_spike, origin_seq = c(origin, origin), clock
 
 Cells separated by short distances have almost the same genotypes; with spikes, the type 1 cells, whose
 divisions add the most distance, differ more from each other than the type 0 cells.
+
+# Rate variation across sites
+
+As for binary sequences, `site = site_gamma()` gives the sites different rates (discrete gamma model of
+BEAST2, optionally with invariant sites), see `vignette("simulate_binary")`:
+
+```{r site}
+set.seed(4)
+snv_site <- sim_gt16_nt_diploid(tree, origin_seq = c(origin, origin), clock = clock_strict(0.15),
+                                site = site_gamma(shape = 0.5, prop_invariant = 0.2))
+table(round(attr(snv_site, "site_rates"), 2))  # sites per rate class
+plot_alleles(tree, snv_site)
+```
 
 # Error at the tips
 

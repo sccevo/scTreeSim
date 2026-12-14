@@ -36,10 +36,9 @@ static void flip_sites(unsigned char* st, int n, const double p[2]) {
 
 // [[Rcpp::export]]
 RawVector sim_binary_cpp(IntegerVector parent, IntegerVector child, NumericVector distance,
-                         IntegerVector origin_state, double lambda, int n_tips, double alpha, double beta) {
+                         IntegerVector origin_state, double lambda) {
   // parent, child: branches in preorder (1-based, parent 0 = the origin)
   // distance: distance of the branch ending in each node
-  // alpha, beta: false negative and false positive rates at the tips (nodes 1..n_tips)
   const int n_branches = child.size();
   const int n_sites = origin_state.size();
   const int n_nodes = distance.size();
@@ -68,12 +67,18 @@ RawVector sim_binary_cpp(IntegerVector parent, IntegerVector child, NumericVecto
     const double p[2] = {pi1 * change, pi0 * change};
     flip_sites(st, n_sites, p);
   }
+  return out;
+}
 
-  // error is a measurement effect at the tips, after evolution
-  if (alpha > 0 || beta > 0) {
-    const double p[2] = {beta, alpha};
-    for (int i = 0; i < n_tips; i++) flip_sites(states + (size_t) i * n_sites, n_sites, p);
-  }
+
+// [[Rcpp::export]]
+RawVector add_error_binary_cpp(RawVector states, int n_tips, double alpha, double beta) {
+  // `states` with errors at the tips (nodes 1..n_tips): alpha false negative, beta false positive rate
+  if (alpha == 0 && beta == 0) return states;  // nothing to change, skip the copy
+  RawVector out = clone(states);
+  const int n_sites = Rf_nrows(out);
+  const double p[2] = {beta, alpha};
+  for (int i = 0; i < n_tips; i++) flip_sites(RAW(out) + (size_t) i * n_sites, n_sites, p);
   return out;
 }
 

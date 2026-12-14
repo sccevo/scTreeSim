@@ -29,12 +29,13 @@ source("helpers.R")  # plotting helpers of the vignettes: plot_tree(), plot_bina
 ```
 
 `sim_binary()` evolves binary sequences (e.g. presence/absence of mutations, or binarised
-copy-number or methylation states) along a fixed tree. A simulation has three parts:
+copy-number or methylation states) along a fixed tree. A simulation has four parts:
 
 | part | what it does | arguments / functions |
 |---|---|---|
 | substitution model | how a site changes along a distance | `lambda`, `origin_seq` |
 | clock model | how much distance each branch gets | `clock_strict()`, `clock_relaxed()`, `clock_random_local()`, `clock_local()`, `spike()` |
+| site model (optional) | how rates differ between sites | `site_gamma()` |
 | tip error | what is observed at the tips | `alpha` (false negatives), `beta` (false positives) |
 
 The clock turns branch lengths in time into **evolutionary distances**, in expected substitutions
@@ -277,6 +278,27 @@ Spikes are only placed at divisions that are nodes of the tree. A collapsed tree
 divisions on its branches; their number can be given in a `hidden_divisions` column of the tree data
 (see `?spike`).
 
+# Rate variation across sites
+
+A clock gives all sites of a branch the same distance. A site model lets some sites evolve faster than
+others: `site_gamma()` is the discrete gamma model of the BEAST2 `SiteModel`, with `ncat` rate classes of
+mean 1 and optionally a proportion of invariant sites (`prop_invariant`). Every site falls into a class at
+random and sees all branch distances, including spikes, multiplied by the class rate. The smaller `shape`,
+the more the rates differ.
+
+```{r site}
+set.seed(6)
+bin_site <- sim_binary(tree, n_sites = 100, origin_seq = rep(0L, 100), clock = clock_strict(0.15),
+                       site = site_gamma(shape = 0.5, prop_invariant = 0.2))
+rates <- attr(bin_site, "site_rates")$binary_1  # one rate per site
+table(round(rates, 2))
+states <- do.call(rbind, strsplit(bin_site$binary_1, ""))
+round(tapply(colMeans(states == "1"), round(rates, 2), mean), 2)  # frequency of 1s per rate class
+plot_binary(tree, bin_site)
+```
+
+Invariant sites stay 0 in all cells, while the fast sites are close to saturation.
+
 # Error at the tips
 
 `alpha` and `beta` are the probabilities of observing a 0 for a true 1 (false negative) and a 1 for a true 0
@@ -310,6 +332,23 @@ substr(unname(apply(as.character(seqs), 1, paste, collapse = ""))[1:3], 1, 40)
 ```
 
 phangorn starts from the equilibrium at the root and ignores the root edge.
+
+To add a site model to another simulator, draw the rate classes with `get_site_classes()` and simulate the
+sites of each class at its rate:
+
+```{r phangorn-site, eval = requireNamespace("phangorn", quietly = TRUE)}
+set.seed(8)
+phy <- distance_tree(ct_relaxed)@phylo
+classes <- get_site_classes(site_gamma(shape = 0.5), n_sites = 100)
+states <- matrix("", length(phy$tip.label), 100, dimnames = list(phy$tip.label, NULL))
+for (k in seq_along(classes$rate)) {
+  sites <- classes$sites[[k]]
+  seqs <- phangorn::simSeq(phy, l = length(sites), Q = 1, bf = c(0.5, 0.5), type = "USER",
+                           levels = c("0", "1"), rate = classes$rate[k])
+  states[, sites] <- as.character(seqs)
+}
+substr(apply(states, 1, paste, collapse = "")[1:3], 1, 40)
+```
 
 For diploid nucleotide genotypes with the same clock models, see `sim_gt16_nt_diploid()` and
 `vignette("simulate_SNV")`.

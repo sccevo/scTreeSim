@@ -13,8 +13,12 @@ sim_barcodes_cpp <- function(parent, child, tips, n_barcodes, n_sites, sequentia
     .Call(`_scTreeSim_sim_barcodes_cpp`, parent, child, tips, n_barcodes, n_sites, sequential, edit_base, edit_process, silencing_base, silencing_process, dropout_base, dropout_mult, edit_probs)
 }
 
-sim_binary_cpp <- function(parent, child, distance, origin_state, lambda, n_tips, alpha, beta) {
-    .Call(`_scTreeSim_sim_binary_cpp`, parent, child, distance, origin_state, lambda, n_tips, alpha, beta)
+sim_binary_cpp <- function(parent, child, distance, origin_state, lambda) {
+    .Call(`_scTreeSim_sim_binary_cpp`, parent, child, distance, origin_state, lambda)
+}
+
+add_error_binary_cpp <- function(states, n_tips, alpha, beta) {
+    .Call(`_scTreeSim_add_error_binary_cpp`, states, n_tips, alpha, beta)
 }
 
 binary_format_cpp <- function(states, columns, as_string) {

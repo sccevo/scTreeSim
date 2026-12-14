@@ -11,6 +11,7 @@ sim_binary(
   lambda = 1,
   origin_seq = NULL,
   clock = clock_strict(),
+  site = NULL,
   alpha = 0,
   beta = 0,
   write_as_string = TRUE
@@ -32,6 +33,9 @@ sim_binary(
 \item{clock}{a clock model, e.g. \code{\link[=clock_strict]{clock_strict()}}, drawn once and shared by all sequences;
 \code{NULL} = use the \code{distance} column of \code{tree} (see \code{\link[=clock_tree]{clock_tree()}})}
 
+\item{site}{a site model for rate variation across sites, see \code{\link[=site_gamma]{site_gamma()}}, with the rates drawn
+per sequence; \code{NULL} (default) = all sites evolve at the same rate}
+
 \item{alpha}{false negative rate (P(observed 0 | true 1))}
 
 \item{beta}{false positive rate (P(observed 1 | true 0))}
@@ -45,6 +49,8 @@ sequence: \code{node}, \code{binary_1}, ..., \verb{binary_<n_sequences>}. Each e
 characters "0"/"1".
 If \code{write_as_string = FALSE}, a named list (\code{binary_1}, ...) with one data frame per sequence,
 with one row per node and columns \code{node}, \code{site_1}, ..., \verb{site_<n_sites>} (integer 0/1).
+With a \code{site} model, the attribute \code{site_rates} holds the rate of every site, one vector per
+sequence.
 }
 \description{
 Simulates one or more binary sequences along a fixed tree under a 2-state substitution model,

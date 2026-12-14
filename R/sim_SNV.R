@@ -40,6 +40,8 @@
 #'   Supply this or `n_sites`
 #' @param clock a clock model, e.g. [clock_strict()], drawn once and shared by all sites;
 #'   `NULL` = use the `distance` column of `tree` (see [clock_tree()])
+#' @param site a site model for rate variation across sites, see [site_gamma()]; `NULL` (default) =
+#'   all sites evolve at the same rate
 #' @param epsilon combined amplification and sequencing error probability
 #' @param delta allelic dropout probability
 #' @param format the form of the sequences in the output: `"genotype"` (default), one string of
@@ -50,16 +52,17 @@
 #'   error model), each with one row per node and columns `node` and `genotype`
 #'   (`format = "genotype"`) or `node`, `allele_1` and `allele_2` (`format = "alleles"`). The error
 #'   model applies to the tips (nodes `1..Ntip`), so `observed` equals `true` at every internal
-#'   node.
+#'   node. With a `site` model, the attribute `site_rates` holds the rate of every site.
 #' @seealso [clock_strict()], [clock_relaxed()], [spike()] for clock models, [clock_tree()] to store
 #'   and reuse a clock draw
 #' @export
 sim_gt16_nt_diploid <- function(tree, n_sites = NULL, rates = rep(1, 6), pi = NULL, origin_seq = NULL,
-                                clock = clock_strict(), epsilon = 0, delta = 0,
+                                clock = clock_strict(), site = NULL, epsilon = 0, delta = 0,
                                 format = c("genotype", "alleles")) {
 
   stopifnot(methods::is(tree, "treedata"))
   stopifnot(is.null(clock) || inherits(clock, "clock_model"))
+  stopifnot(is.null(site) || inherits(site, "site_model"))
   format <- match.arg(format)
 
   # the origin genotypes are either read off the two aligned sequences or,
@@ -107,8 +110,14 @@ sim_gt16_nt_diploid <- function(tree, n_sites = NULL, rates = rep(1, 6), pi = NU
     root_state
   }
   # sites x nodes raw matrix of GT16 states (see src/sim_gt16.cpp)
-  states <- sim_gt16_cpp(c(0L, edges[, 1]), c(root, edges[, 2]), d, as.integer(origin_state),
-                         events$dest, events$cumulative)
+  evolve <- function(start, d) {
+    sim_gt16_cpp(c(0L, edges[, 1]), c(root, edges[, 2]), d, as.integer(start), events$dest, events$cumulative)
+  }
+  states <- if (is.null(site)) {
+    evolve(origin_state, d)
+  } else {
+    .simulate_by_class(site, n_sites, length(d), function(sites, rate) evolve(origin_state[sites], rate * d))
+  }
 
   # sequencing is a measurement effect at the tips, so the observed genotypes
   # are a separate copy derived from the finished true genotypes; internal
@@ -124,7 +133,9 @@ sim_gt16_nt_diploid <- function(tree, n_sites = NULL, rates = rep(1, 6), pi = NU
     for (col in names(observed)[-1]) observed[[col]][tip_rows] <- tip_strings[[col]]
   }
 
-  list(true = true, observed = observed)
+  out <- list(true = true, observed = observed)
+  attr(out, "site_rates") <- attr(states, "site_rates")  # NULL without a site model
+  out
 }
 
 # One row per node, either as genotypes separated by "_" ("AG_AC") or as the two aligned allele
