@@ -100,6 +100,8 @@ test_that("the root edge is evolved too", {
   expect_true(all(out$barcode_1 == "1_1"))
 })
 
+# input validation ---------------------------------------------
+
 test_that("invalid arguments are rejected", {
   expect_error(sim_barcode_generic(tree, 1, 3, edit_rate = -1, edit_probs = 1))
   expect_error(sim_barcode_generic(tree, 2, 3, edit_rate = c(1, 1, 1), edit_probs = 1))
@@ -109,6 +111,68 @@ test_that("invalid arguments are rejected", {
   expect_error(sim_barcode_generic(tree, 1, 3, edit_rate = 1, edit_probs = c(A = 1), missing_state = "A"), "missing_state")
   expect_error(sim_barcode_generic(tree, 1, 3, edit_rate = 1, edit_probs = 1, dropout_prob = 2))
   expect_error(sim_barcode_generic(tree, 1, 3, edit_rate = 1, edit_probs = 1, write_as_string = NA))
+})
+
+test_that("the presets accept plain numbers only and all simulators reject realistic misspecifications", {
+  tr <- small_barcode_tree()
+  presets <- list(
+    seq = function(...) sim_barcode_seq(tr, n_barcodes = 2, n_sites = 3, ...),
+    nonseq = function(...) sim_barcode_nonseq(tr, n_targets = 2, ...)
+  )
+  all_sims <- c(presets, list(generic = function(...) sim_barcode_generic(tr, n_barcodes = 2, n_sites = 3, ...)))
+
+  # profiles, types and probability matrices belong to the generic simulator
+  for (f in presets) {
+    expect_error(f(edit_rate = barcode_rate(1, time = rate_window(0, 1)), edit_probs = 1), "sim_barcode_generic")
+    expect_error(f(edit_rate = 1, edit_probs = rbind(c(0.5, 0.5), c(0.2, 0.8))), "sim_barcode_generic")
+  }
+
+  for (f in all_sims) {
+    # rates per outcome instead of frequencies: the message says how to convert them
+    expect_error(f(edit_rate = 1, edit_probs = c(1.6, 0.4)), "edit_rate = sum")
+    # percentages instead of probabilities
+    expect_error(f(edit_rate = 1, edit_probs = 1, dropout_prob = 5), "exceed 1")
+    # a number instead of a clock model
+    expect_error(f(edit_rate = 1, edit_probs = 1, clock = 0.1), "clock_strict")
+    # a rate vector of the wrong length
+    expect_error(f(edit_rate = c(1, 1, 1), edit_probs = 1), "edit_rate")
+    # missing state equal to an outcome or containing the separator
+    expect_error(f(edit_rate = 1, edit_probs = c(0.5, 0.5), missing_state = 1), "missing_state")
+    expect_error(f(edit_rate = 1, edit_probs = c(0.5, 0.5), missing_state = "a_b"), "_")
+  }
+})
+
+
+# edit probabilities per barcode ---------------------------------
+
+test_that("edit_probs may be a matrix with one row per barcode", {
+  v <- c(A = 0.8, B = 0.2)
+  args <- list(tree, n_barcodes = 3, n_sites = 4, edit_rate = 1, silencing_rate = 0.1)
+  # identical rows give the same barcodes as the vector for the same seed
+  withr::with_seed(5, by_vector <- do.call(sim_barcode_generic, c(args, list(edit_probs = v))))
+  withr::with_seed(5, by_matrix <- do.call(sim_barcode_generic, c(args, list(edit_probs = rbind(v, v, v)))))
+  expect_equal(by_matrix, by_vector, ignore_attr = TRUE)
+
+  # each barcode has its own outcomes: column names are the labels, zero outcomes never occur
+  probs <- rbind(c(A = 1, B = 0, C = 0), c(A = 0, B = 0.25, C = 0.75))
+  withr::local_seed(6)
+  out <- sim_barcode_generic(tree, n_barcodes = 2, n_sites = 20, edit_rate = c(3, 3), edit_probs = probs,
+                             silencing_rate = 0)
+  states <- lapply(out[c("barcode_1", "barcode_2")], function(x) unique(unlist(split_sites(x))))
+  expect_setequal(states$barcode_1, c("0", "A"))
+  expect_setequal(states$barcode_2, c("0", "B", "C"))
+})
+
+test_that("a matrix edit_probs is checked against the barcodes", {
+  probs <- rbind(c(0.5, 0.5), c(0.2, 0.8))
+  args <- list(tree, n_sites = 2, edit_rate = 1)
+  expect_error(do.call(sim_barcode_generic, c(args, list(n_barcodes = 3, edit_probs = probs))), "one row per barcode")
+  expect_error(do.call(sim_barcode_generic, c(args, list(n_barcodes = 2, edit_probs = rbind(c(0.5, 0.4), c(0.2, 0.8))))),
+               "summing to 1")
+  expect_error(do.call(sim_barcode_generic, c(args, list(n_barcodes = 2, edit_probs = rbind(c(1.5, -0.5), c(0.2, 0.8))))),
+               "non-negative")
+  expect_error(do.call(sim_barcode_generic, c(args, list(n_barcodes = 2, edit_probs = `colnames<-`(probs, c("A", "A"))))),
+               "unique")
 })
 
 
@@ -428,4 +492,92 @@ test_that("dropout by_type may be NA, or exceed 1 after scaling, for types not a
   expect_error(do.call(sim_barcode_generic, c(args, list(dropout_prob = barcode_rate(0.5, by_type = c(0, 1))))), "entry for every type")
   # edit and silencing rates act on every branch, so NA is an error for any used type
   expect_error(sim_barcode_generic(tr, 1, 2, edit_rate = barcode_rate(1, by_type = c(1, 1, NA)), edit_probs = 1), "NA")
+})
+
+
+
+# clock models ---------------------------------------------------
+
+# the tiny tree from helper-barcodes.R: tips at time 2, tip c's branch starts at 0.5
+test_that("the default clock is a strict clock of rate 1; a strict clock scales the rates", {
+  tr <- small_barcode_tree()
+  gen <- function(...) {
+    withr::local_seed(10)
+    sim_barcode_generic(tr, n_barcodes = 30, n_sites = 3, edit_probs = c(A = 0.6, B = 0.4), ...)
+  }
+  same <- function(a, b) expect_equal(a, b, ignore_attr = TRUE)
+  base <- gen(edit_rate = 1, silencing_rate = 0.2)
+  expect_equal(attr(base, "branch_rates"), rep(1, 5))
+  same(gen(edit_rate = 1, silencing_rate = 0.2, clock = clock_strict(1)), base)
+
+  # the clock scales editing and silencing, or only editing
+  same(gen(edit_rate = 1, silencing_rate = 0.1, clock = clock_strict(2)),
+       gen(edit_rate = 2, silencing_rate = 0.2))
+  same(gen(edit_rate = 1, silencing_rate = 0.2, clock = clock_strict(2), silencing_clock = FALSE),
+       gen(edit_rate = 2, silencing_rate = 0.2))
+  expect_equal(attr(gen(edit_rate = 1, clock = clock_strict(2)), "branch_rates"), rep(2, 5))
+})
+
+test_that("a relaxed clock gives branch_rates per node, shared by all barcodes", {
+  tr <- small_barcode_tree()
+  withr::local_seed(11)
+  out <- sim_barcode_generic(tr, 3, 2, edit_rate = 1, edit_probs = 1, clock = clock_relaxed(sd = 0.5))
+  rates <- attr(out, "branch_rates")
+  expect_length(rates, 5)
+  expect_true(all(rates > 0) && length(unique(rates)) > 1)
+  expect_error(sim_barcode_generic(tr, 3, 2, edit_rate = 1, edit_probs = 1, clock = "strict"), "clock_model")
+})
+
+test_that("single-site frequencies match the closed form under a clock, with and without silencing_clock", {
+  skip_on_cran()
+  tr <- small_barcode_tree()
+  probs <- c(A = 0.7, B = 0.3)
+  n <- 6000
+  tip_freq <- function(silencing_clock) {
+    withr::local_seed(12)
+    out <- sim_barcode_generic(tr, n, 1, edit_rate = 0.4, edit_probs = probs, silencing_rate = 0.15,
+                               sequential = FALSE, clock = clock_strict(2), silencing_clock = silencing_clock)
+    table(factor(unlist(out[1, -1]), c("0", "A", "B", "-"))) / n
+  }
+  expected <- function(silencing_rate) {
+    p <- single_site_probs(0.8, unname(probs), silencing_rate)
+    setNames(p, c("0", "A", "B", "-"))
+  }
+  expect_equal(as.numeric(tip_freq(TRUE)), as.numeric(expected(0.3)), tolerance = 0.03)
+  expect_equal(as.numeric(tip_freq(FALSE)), as.numeric(expected(0.15)), tolerance = 0.03)
+})
+
+test_that("spikes add edits at the division, weighted by the time profile, in closed form and by thinning", {
+  skip_on_cran()
+  tr <- small_barcode_tree()
+  # tip c: root edge (time 0 to 0.5) without spike, then its branch (0.5 to 2) after the root division
+  edited_c <- function(profile, spike_mean = 0.3) {
+    withr::local_seed(13)
+    out <- sim_barcode_generic(tr, 8000, 1, edit_rate = barcode_rate(1, time = profile), edit_probs = 1,
+                               sequential = FALSE, clock = clock_strict(1, spike = spike(spike_mean)))
+    mean(unlist(out[3, -1]) != "0")
+  }
+  window_closed <- rate_window(0, 1.5)
+  window_thinned <- rate_fn(function(t) as.numeric(t < 1.5), max = 1)
+  # window [0, 1.5): 0.5 + 1 time units of editing, plus the spike
+  for (profile in list(window_closed, window_thinned)) {
+    expect_equal(edited_c(profile), 1 - exp(-(1.5 + 0.3)), tolerance = 0.02)
+  }
+  # the division at time 0.5 is outside the window [0, 0.4): no spike
+  for (profile in list(rate_window(0, 0.4), rate_fn(function(t) as.numeric(t < 0.4), max = 1))) {
+    expect_equal(edited_c(profile), 1 - exp(-0.4), tolerance = 0.02)
+  }
+})
+
+test_that("spikes act on silencing only with silencing_clock", {
+  skip_on_cran()
+  tr <- small_barcode_tree()
+  silenced_c <- function(silencing_clock) {
+    withr::local_seed(14)
+    out <- sim_barcode_generic(tr, 8000, 1, edit_rate = 0, edit_probs = 1, silencing_rate = 0.2, sequential = FALSE,
+                               clock = clock_strict(1, spike = spike(0.5)), silencing_clock = silencing_clock)
+    mean(unlist(out[3, -1]) == "-")
+  }
+  expect_equal(silenced_c(TRUE), 1 - exp(-0.2 * (2 + 0.5)), tolerance = 0.06)
+  expect_equal(silenced_c(FALSE), 1 - exp(-0.2 * 2), tolerance = 0.06)
 })

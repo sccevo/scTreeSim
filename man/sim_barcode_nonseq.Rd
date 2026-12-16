@@ -2,7 +2,7 @@
 % Please edit documentation in R/sim_barcode_nonseq.R
 \name{sim_barcode_nonseq}
 \alias{sim_barcode_nonseq}
-\title{Simulator of lineage barcodes with independent targets}
+\title{TiDeTree-compatible simulator of lineage barcodes with independent targets}
 \usage{
 sim_barcode_nonseq(
   tree,
@@ -13,7 +13,8 @@ sim_barcode_nonseq(
   edit_duration = NULL,
   silencing_rate = 0,
   dropout_prob = 0,
-  missing_state = length(edit_probs) + 1L
+  missing_state = length(edit_probs) + 1L,
+  clock = clock_strict()
 )
 }
 \arguments{
@@ -22,7 +23,8 @@ are sampled cells at present (e.g. from \code{\link[=sim_adb_origin_samp]{sim_ad
 
 \item{n_targets}{number of independent target sites}
 
-\item{edit_rate}{scalar, or length-n_targets vector giving a per-target rate of any edit per time unit}
+\item{edit_rate}{scalar or length-\code{n_targets} rate(s) per target, per unit of time, of the single
+possible edit}
 
 \item{edit_probs}{numeric vector of length E, summing to 1: the relative frequencies of the edit outcomes 1,...,E}
 
@@ -33,32 +35,45 @@ defaults to the origin of the tree (the root plus the root edge, if any)}
 between \code{edit_height} and \code{edit_height - edit_duration} before the present;
 defaults to \code{edit_height}, i.e. editing from the start of the window until the present}
 
-\item{silencing_rate}{scalar, or length-n_targets vector giving a per-target silencing rate;
-0 (default) = no silencing}
+\item{silencing_rate}{scalar or length-\code{n_targets} silencing rate(s) per target, per unit of time and
+scaled by the clock; 0 (default) = no silencing}
 
-\item{dropout_prob}{scalar, or length-n_targets vector giving a per-target dropout probability; 0 (default) = no dropout}
+\item{dropout_prob}{scalar or length-\code{n_targets} probability that a target is missing at a tip;
+0 (default) = no dropout}
 
 \item{missing_state}{value marking silenced/dropout targets,
-defaults to theninteger \code{E + 1} (\code{E = length(edit_probs)}). Either a whole number or a string
-(e.g. "-"), different from the unedited state 0 and the edit outcomes 1,...,E.
+defaults to the integer \code{E + 1} (\code{E = length(edit_probs)}). Either a whole number or a string
+(e.g. "-"), different from the unedited state 0 and the edit outcomes 1,...,E, and without "_".
 The target columns are integer if \code{missing_state} is numeric, and character otherwise.}
+
+\item{clock}{a clock model, e.g. \code{\link[=clock_strict]{clock_strict()}} or \code{\link[=clock_relaxed]{clock_relaxed()}}, drawn once and shared by all
+targets; it multiplies the editing and silencing rates on each branch, as in TiDeTree. Keep its rate
+at 1 (the default leaves the rates unchanged) and set the overall level in \code{edit_rate}.}
 }
 \value{
 a data frame with one row per node in the tree and one column
 per target: \code{node}, \code{site_1}, ..., \code{site_<n_targets>}, values
-0 = unedited, 1..E = edit outcome, \code{missing_state} = silenced/dropout
+0 = unedited, 1..E = edit outcome, \code{missing_state} = silenced/dropout.
+The attribute \code{branch_rates} holds the clock rate times multiplier of the branch ending in each node.
 }
 \description{
-Evolves sequences according to the edit-and-silencing model from TiDeTree:
+Simulates barcodes under the edit-and-silencing model of the BEAST2 package TiDeTree:
 Seidel, S., Stadler, T. (2022) TiDeTree: a Bayesian phylogenetic framework to estimate single-cell trees and population dynamic parameters from genetic lineage tracing data. Proc. R. Soc. B, 289 (1986): 20221844. https://doi.org/10.1098/rspb.2022.1844
 }
 \details{
 Each target site evolves as a continuous-time Markov chain with three fates:
 staying unedited, transitioning to one of E edit outcomes, or being silenced.
-Silencing acts at a constant rate at all times; only editing is restricted to the editing window.
-At the end of the process, targets may drop out.
+Silencing acts at rate \code{silencing_rate} at all times, scaled by the clock like editing;
+only editing is restricted to the editing window. At the end of the process, targets may drop out.
+
+The clock rate and \code{edit_rate} only appear as a product: keep the clock rate at 1 and set the level in
+\code{edit_rate}. A rate vector gives each target its own rate (like a rate multiplier per partition).
+For time profiles, cell types, silencing that does not follow the clock or outcome frequencies per
+target, see \code{\link[=sim_barcode_generic]{sim_barcode_generic()}}.
 }
 \seealso{
+\code{\link[=sim_barcode_generic]{sim_barcode_generic()}}, \code{\link[=clock_strict]{clock_strict()}}
+
 Other barcode simulators:
 \code{\link[=sim_barcode_generic]{sim_barcode_generic()}},
 \code{\link[=sim_barcode_seq]{sim_barcode_seq()}}

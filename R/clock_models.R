@@ -324,24 +324,39 @@ spike <- function(mean, shape = Inf, by_type = NULL) {
 #' @export
 clock_tree <- function(tree, clock = clock_strict()) {
   stopifnot(methods::is(tree, "treedata"), inherits(clock, "clock_model"))
-  branches <- as.data.frame(tibble::as_tibble(tree))
-  root_edge <- if (is.null(tree@phylo$root.edge)) 0 else tree@phylo$root.edge
-  branches$length <- ifelse(branches$parent == branches$node, root_edge, branches$branch.length)
-
-  d <- numeric(nrow(branches))
-  d[branches$node] <- clock$multipliers(branches) * clock$rate * branches$length
-  if (!is.null(clock$spike)) d[branches$node] <- d[branches$node] + clock$spike$distances(branches)
-  # no root edge, no evolution on it (hidden divisions on the root row are dropped)
-  if (is.null(tree@phylo$root.edge)) d[ape::Ntip(tree@phylo) + 1L] <- 0
-  if (anyNA(d) || any(d < 0)) {
-    stop("The clock gave missing or negative distances; check the tree's `type` and ",
-         "`hidden_divisions` against the spike's `by_type`.", call. = FALSE)
-  }
+  draw <- .clock_draw(tree, clock)
+  d <- draw$rate * draw$length + draw$spike
 
   # the column is per node, so it goes stale if branches are merged later (collapsing, pruning)
   if (nrow(tree@data) == 0) tree@data <- tibble::tibble(node = seq_along(d))
   tree@data$distance <- d[tree@data$node]
   tree
+}
+
+
+# One draw of a clock on a tree, per node (for the branch ending in it, the root's value belongs to
+# the root edge): `rate` = multiplier x clock rate (distance per unit of time), `length` (time) and `spike`
+# (extra distance, not scaled by the clock), so that the distance of a branch is rate * length + spike.
+# Used by clock_tree() and the barcode simulators.
+.clock_draw <- function(tree, clock) {
+  stopifnot(methods::is(tree, "treedata"), inherits(clock, "clock_model"))
+  branches <- as.data.frame(tibble::as_tibble(tree))
+  has_root_edge <- !is.null(tree@phylo$root.edge)
+  root_edge <- if (has_root_edge) tree@phylo$root.edge else 0
+  branches$length <- ifelse(branches$parent == branches$node, root_edge, branches$branch.length)
+
+  n <- nrow(branches)
+  rate <- length <- spike <- numeric(n)
+  rate[branches$node] <- clock$multipliers(branches) * clock$rate
+  length[branches$node] <- branches$length
+  if (!is.null(clock$spike)) spike[branches$node] <- clock$spike$distances(branches)
+  # no root edge, no evolution on it (hidden divisions on the root row are dropped)
+  if (!has_root_edge) spike[ape::Ntip(tree@phylo) + 1L] <- 0
+  if (anyNA(rate) || anyNA(spike) || any(rate * length + spike < 0)) {
+    stop("The clock gave missing or negative distances; check the tree's `type` and ",
+         "`hidden_divisions` against the spike's `by_type`.", call. = FALSE)
+  }
+  list(rate = rate, length = length, spike = spike)
 }
 
 
