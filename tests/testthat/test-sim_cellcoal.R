@@ -51,6 +51,32 @@ test_that("single-child nodes are merged into their branches, and a single-child
   expect_equal(run$cells, data.frame(cell = c("a", "b", "c"), node = 1:3))
 })
 
+test_that("the tree file has the distances per haplotype and the -k of the trunk", {
+  dir <- withr::local_tempdir()
+  tf <- cellcoal_tree_file(tree, file.path(dir, "tree.nwk"), clock = clock_strict(0.01))
+  expect_true(ape::all.equal.phylo(ape::read.tree(tf$file), haplotype_tree(0.01)))
+  # the trunk is the root edge: 0.5 / mean(1.5, 1.5, 1.5)
+  expect_identical(tf$args[1], "-Ttree.nwk")
+  expect_equal(as.numeric(sub("^-k", "", tf$args[2])), 0.5 / 1.5)
+  expect_equal(tf$tree@data$distance, 0.01 * c(1, 1, 1.5, 0.5, 0.5))
+  expect_equal(tf$cells, data.frame(cell = c("a", "b", "c"), node = 1:3))
+
+  tf <- cellcoal_tree_file(tree, file.path(dir, "no_k.nwk"), clock = clock_strict(0.01), root_edge = FALSE)
+  expect_identical(tf$args, "-Tno_k.nwk")
+  bad <- tree
+  bad@phylo$tip.label[1] <- "cell a"
+  expect_error(cellcoal_tree_file(bad, file.path(dir, "bad.nwk")), "tip labels")
+})
+
+test_that("CellCoal runs on the tree file with options of its own", {
+  skip_if_no_cellcoal()
+  dir <- withr::local_tempdir()
+  tf <- cellcoal_tree_file(tree, file.path(dir, "tree.nwk"), clock = clock_strict(0.01))
+  run <- cellcoal_run(c(tf$args, "-n1", "-l100", "-6", "--no-outgroup", "-#1"), files = tf$file,
+                      dir = file.path(dir, "run"))
+  expect_true(ape::all.equal.phylo(cellcoal_tree(run), haplotype_tree(0.01)))
+})
+
 # ---- the trunk ----
 
 test_that("the root edge is the trunk of CellCoal", {

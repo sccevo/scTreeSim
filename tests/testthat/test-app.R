@@ -229,57 +229,74 @@ test_that("numbers are written as R code that reads back to the same value", {
   expect_identical(eval(parse(text = app$fmt_chr(c("a", "b\"c")))), c("a", "b\"c"))
 })
 
-test_that("the CellCoal form gives the options of CellCoal, and the seed is added unless it is typed", {
+test_that("the command of CellCoal gets the options of the tree file and the seed", {
   skip_if_no_app()
   app <- app_functions()
-  p <- list(genealogy = "coalescent", cells = 8, pop_size = 1000, growth = 0, mut_rate = 1e-6, sites = 500,
-            replicates = 2, model = "finite", titv = 2, ado = 0.1, amp_mean = 0.05, amp_var = 0.001, reads = TRUE,
-            depth = 10, seq_error = 0, dispersion = NA, fast = TRUE, geno_mean = 0, geno_var = 0.001)
-  expect_identical(app$cellcoal_form_args(p),
-                   c("-n2", "-l500", "-s8", "-e1000", "-u1e-06", "-m2", "-p1", "-t2", "-D0.1", "-A0.05", "0.001", "0",
-                     "-C10", "--fast", "-1", "-6"))
-  # on a tree, no options of the coalescent; without read counts, the genotyping error
-  p <- modifyList(p, list(genealogy = "tree", model = "ism", ado = 0, amp_mean = 0, reads = FALSE, geno_mean = 0.01))
-  expect_identical(app$cellcoal_form_args(p), c("-n2", "-l500", "-G0.01", "0.001", "-1", "-6"))
-  expect_match(app$cellcoal_code(list(genealogy = "coalescent", command = "-n1 -s5", seed = 3)),
-               'cellcoal_run("-n1 -s5 -#3"', fixed = TRUE)
-  expect_match(app$cellcoal_code(list(genealogy = "tree", command = "-n1 -#9", seed = 3, clock = "clock_strict(0.01)",
-                                      root_edge = TRUE)),
-               'sim_cellcoal(tree, "-n1 -#9",', fixed = TRUE)
+  expect_identical(app$cellcoal_options("cellcoal -n1 -l10"), "-n1 -l10")
+  expect_identical(app$cellcoal_options("-n1"), "-n1")
+  expect_true(app$cellcoal_reads_file("cellcoal -Tmy-tree.v2.nwk -n1", "my-tree.v2.nwk"))
+  expect_false(app$cellcoal_reads_file("cellcoal -Tmy-treeXv2.nwk", "my-tree.v2.nwk"))
+  expect_false(app$cellcoal_reads_file("cellcoal -Ta.nwk.old", "a.nwk"))
+  # the options of another tree are replaced, and the seed is added unless it is typed
+  expect_identical(app$cellcoal_tree_command("cellcoal -n1 -Told.nwk -k0.2 -l1000", c("-Ta.nwk", "-k0.3"), 5),
+                   "cellcoal -Ta.nwk -k0.3 -n1 -l1000 -#5")
+  expect_identical(app$cellcoal_tree_command("-n1 -#7", c("-Ta.nwk", "-k0"), 5), "cellcoal -Ta.nwk -k0 -n1 -#7")
+  code <- app$cellcoal_code(list(command = "cellcoal -Ta.nwk -n1", seed = 3, tree_seed = 9,
+                                 clock = "clock_strict(0.01)", file = "a.nwk"))
+  expect_match(code, "set.seed(9)", fixed = TRUE)
+  expect_match(code, 'cellcoal_tree_file(tree, file.path(tree_dir, "a.nwk"), clock = clock)', fixed = TRUE)
+  expect_match(code, 'cellcoal_run("-Ta.nwk -n1 -#3",\n                   files = tree_file$file', fixed = TRUE)
 })
 
-test_that("the app runs CellCoal on its tree and on the coalescent, and the script reproduces both", {
+test_that("the app runs the command of CellCoal on the tree file of its tree, and the script reproduces it", {
   skip_if_no_app()
   skip_if_no_cellcoal()
+  app <- app_functions()
   shiny::testServer(shiny::shinyAppFile(app_file()), {
     set_tree(session, n_types = 2)
-    session$setInputs("cc_clock-type" = "strict", "cc_clock-rate" = 0.05, "cc_clock-spike" = FALSE, cc_seed = 5,
-                      cc_genealogy = "tree", cc_root_edge = TRUE, cc_input = "form", cc_sites = 200, cc_replicates = 1,
-                      cc_model = "ism", cc_ado = 0.1, cc_amp_mean = 0, cc_amp_var = 0.001, cc_reads = FALSE,
-                      cc_geno_mean = 0, cc_geno_var = 0.001, cc_replicate = 1, sim_cc = 1)
+    session$setInputs("cc_clock-type" = "lognormal", "cc_clock-rate" = 0.01, "cc_clock-sd" = 0.5,
+                      "cc_clock-spike" = TRUE, "cc_clock-spike_mean" = 0.001, "cc_clock-spike_fixed" = FALSE,
+                      "cc_clock-spike_shape" = 2, cc_seed = 5, cc_replicate = 1, cc_tree_name = "my_tree.nwk",
+                      cc_command = "cellcoal -n2 -l1000 -D0.1 -1 -6")
+    # no tree file yet
+    session$setInputs(sim_cc = 1)
+    expect_error(cc_sim(), "Generate the tree file")
+
+    # a file name that CellCoal cannot read is refused
+    session$setInputs(cc_tree_name = "-k.nwk", cc_make_tree = 1)
+    expect_null(cc_tree())
+    session$setInputs(cc_tree_name = "my_tree.nwk", cc_make_tree = 2)
+    tf <- cc_tree()
+    expect_equal(nrow(tf$cells), 25)
+    expect_identical(tf$args[1], "-Tmy_tree.nwk")
+    # the button writes the options into the command line (set here by hand: testServer does not update inputs)
+    session$setInputs(cc_command = app$cellcoal_tree_command(input$cc_command, tf$args, 5), sim_cc = 2)
+    expect_match(input$cc_command, "^cellcoal -Tmy_tree.nwk -k")
     s <- cc_sim()
     expect_true(s$run$ok)
-    expect_match(s$code, 'sim_cellcoal(tree, "-n1 -l200 -D0.1 -1 -6 -#5"', fixed = TRUE)
-    layer <- cc_layer()
-    expect_setequal(layer$snv$true$node, seq_len(25))   # every tip, without the outgroup
+    expect_equal(s$tree@data, tf$tree@data)   # the same clock draw as the generated file
+    expect_setequal(cc_layer()$snv$true$node, seq_len(25))   # every tip, without the outgroup
+    session$setInputs(cc_replicate = 2)
+    expect_setequal(cc_layer()$snv$true$node, seq_len(25))
     env <- new.env()
     eval(parse(text = script_text()), env)
     expect_identical(env$cc_data$genotypes, s$data$genotypes)
 
-    # the coalescent of CellCoal, from the command line; a wrong option is reported
-    session$setInputs(cc_genealogy = "coalescent", cc_input = "command", cc_command = "-n2 -s6 -l1000 -u1e-6 -1 -6",
-                      sim_cc = 2)
-    s <- cc_sim()
-    expect_null(s$run$tree)
-    expect_equal(ape::Ntip(cc_layer()$tree), 6)
-    session$setInputs(cc_replicate = 2)
-    expect_equal(ape::Ntip(cc_layer()$tree), 6)
-    env <- new.env()
-    eval(parse(text = script_text()), env)
-    expect_identical(env$cc_data$genotypes, s$data$genotypes)
-    session$setInputs(cc_command = "-n1 -s1", sim_cc = 3)
-    expect_error(cc_sim(), class = "shiny.silent.error")
     session$setInputs(cc_check = 1)
     expect_match(output$cc_log, "check")
+
+    # without -1, the genotypes are not written
+    session$setInputs(cc_command = app$cellcoal_tree_command("cellcoal -n1 -l1000 -6", tf$args, 5), sim_cc = 3)
+    expect_true(cc_sim()$run$ok)
+    expect_error(cc_layer(), "Add -1")
+
+    # a command that does not read the tree file is not run
+    session$setInputs(cc_command = "cellcoal -n1 -l1000 -1", sim_cc = 4)
+    expect_error(cc_sim(), "must read the tree file")
+
+    # a new tree sends the run back and needs a new tree file
+    session$setInputs(tree_seed = 7, sim_tree = 2)
+    expect_false(layer_ready("sim_cc"))
+    expect_null(cc_tree())
   })
 })

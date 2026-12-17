@@ -37,16 +37,62 @@
 #'   * `tree`: `tree` with the `distance` of every branch (see [clock_tree()]),
 #'   * `cells`: a data frame with columns `cell` (the name in CellCoal) and `node` (the tip in `tree`).
 #' @seealso [clock_strict()], [clock_relaxed()], [spike()] for clock models, [clock_tree()] to store
-#'   and reuse a clock draw
+#'   and reuse a clock draw, [cellcoal_tree_file()] to write the tree for a run with options of your own
 #' @family CellCoal interface
 #' @export
 sim_cellcoal <- function(tree, args = character(), config = NULL, clock = clock_strict(), root_edge = TRUE,
                          files = NULL, dir = NULL, timeout = Inf, echo = FALSE, error = TRUE) {
   stopifnot(methods::is(tree, "treedata"))
-  stopifnot(is.null(clock) || inherits(clock, "clock_model"))
-  stopifnot(is.logical(root_edge), length(root_edge) == 1, !is.na(root_edge))
   args <- .cellcoal_args(args)
   .cellcoal_check_tree_options(args, config, root_edge)
+
+  tree_dir <- tempfile("cellcoal-tree-")
+  dir.create(tree_dir)
+  on.exit(unlink(tree_dir, recursive = TRUE), add = TRUE)
+  tree_file <- cellcoal_tree_file(tree, file.path(tree_dir, .cellcoal_tree_file), clock = clock, root_edge = root_edge)
+
+  run <- cellcoal_run(c(tree_file$args, args), config = config, files = c(files, tree_file$file), dir = dir,
+                      timeout = timeout, echo = echo, error = error)
+  run$tree <- tree_file$tree
+  run$cells <- tree_file$cells
+  run
+}
+
+#' Tree file for CellCoal
+#'
+#' Writes `tree` as a Newick file that CellCoal reads as the genealogy of the cells (`-T`), for a run of
+#' [cellcoal_run()] with options of your own. [sim_cellcoal()] writes the same file and runs CellCoal on it.
+#'
+#' The branch lengths of the file are the distances of the clock model divided by 2: scTreeSim counts
+#' expected substitutions per (diploid) site, CellCoal mutations per site of each haplotype (see
+#' [sim_cellcoal()]). Single-child nodes are merged into their branches, with their distances added, and
+#' the root edge is left out, as CellCoal ignores it. CellCoal puts a trunk of its own between the healthy
+#' root and the MRCA of the cells, of `-k` times the mean distance from the MRCA to the tips: with
+#' `root_edge = TRUE`, `args` has the `-k` that makes the trunk the root edge of `tree` (`-k0` if the tree
+#' has no root edge). CellCoal takes the number of cells from the tree.
+#'
+#' @inheritParams sim_cellcoal
+#' @param file the Newick file to write
+#'
+#' @return a list with
+#'   * `file`: the path of the file,
+#'   * `args`: the options of CellCoal for the tree, `-T` with the file name and, with `root_edge = TRUE`,
+#'     `-k`; pass them to [cellcoal_run()] with `files = file`,
+#'   * `tree`: `tree` with the `distance` of every branch (see [clock_tree()]),
+#'   * `cells`: a data frame with columns `cell` (the name in CellCoal) and `node` (the tip in `tree`).
+#' @examples
+#' \dontrun{
+#' tree <- sim_adb_ntaxa_samp(n_tips = 20)
+#' tf <- cellcoal_tree_file(tree, file.path(tempdir(), "tree.nwk"), clock = clock_strict(0.001))
+#' run <- cellcoal_run(c(tf$args, "-n1", "-l1000", "-1", "-6", "-#1"), files = tf$file)
+#' }
+#' @family CellCoal interface
+#' @export
+cellcoal_tree_file <- function(tree, file, clock = clock_strict(), root_edge = TRUE) {
+  stopifnot(methods::is(tree, "treedata"))
+  stopifnot(is.character(file), length(file) == 1, nzchar(file))
+  stopifnot(is.null(clock) || inherits(clock, "clock_model"))
+  stopifnot(is.logical(root_edge), length(root_edge) == 1, !is.na(root_edge))
 
   phy <- tree@phylo
   n_tips <- ape::Ntip(phy)
@@ -55,6 +101,7 @@ sim_cellcoal <- function(tree, args = character(), config = NULL, clock = clock_
     stop("`tree` has dead cells (`status` 0). Simulate it with sampling, e.g. sim_adb_ntaxa_samp().", call. = FALSE)
   }
   .cellcoal_check_labels(phy$tip.label)
+  if (nchar(basename(file)) > 119) stop("CellCoal reads file names of at most 119 characters.", call. = FALSE)
 
   # one clock draw for all replicates
   if (!is.null(clock)) tree <- clock_tree(tree, clock)
@@ -68,13 +115,9 @@ sim_cellcoal <- function(tree, args = character(), config = NULL, clock = clock_
   phy <- ape::collapse.singles(phy, root.edge = TRUE)
   trunk <- d[n_tips + 1L] / 2 + if (is.null(phy$root.edge)) 0 else phy$root.edge
   phy$root.edge <- NULL
-  tree_dir <- tempfile("cellcoal-tree-")
-  dir.create(tree_dir)
-  on.exit(unlink(tree_dir, recursive = TRUE), add = TRUE)
-  tree_file <- file.path(tree_dir, .cellcoal_tree_file)
-  ape::write.tree(phy, tree_file, digits = 15)
+  ape::write.tree(phy, file, digits = 15)
 
-  tree_args <- paste0("-T", .cellcoal_tree_file)
+  args <- paste0("-T", basename(file))
   if (root_edge) {
     # the trunk of CellCoal is -k times the mean depth of the tips
     depth <- mean(ape::node.depth.edgelength(phy)[seq_len(n_tips)])
@@ -82,14 +125,10 @@ sim_cellcoal <- function(tree, args = character(), config = NULL, clock = clock_
       stop("The tips of `tree` are at distance 0 from its root, so CellCoal cannot make a trunk of the root edge; ",
            "use `root_edge = FALSE`.", call. = FALSE)
     }
-    tree_args <- c(tree_args, paste0("-k", if (trunk == 0) 0 else format(trunk / depth, digits = 15)))
+    args <- c(args, paste0("-k", if (trunk == 0) 0 else format(trunk / depth, digits = 15)))
   }
-
-  run <- cellcoal_run(c(tree_args, args), config = config, files = c(files, tree_file), dir = dir,
-                      timeout = timeout, echo = echo, error = error)
-  run$tree <- tree
-  run$cells <- data.frame(cell = phy$tip.label, node = match(phy$tip.label, tree@phylo$tip.label))
-  run
+  list(file = file, args = args, tree = tree,
+       cells = data.frame(cell = phy$tip.label, node = match(phy$tip.label, tree@phylo$tip.label)))
 }
 
 # the tree and its trunk are set by sim_cellcoal(); a mutation rate has no effect on a given tree
