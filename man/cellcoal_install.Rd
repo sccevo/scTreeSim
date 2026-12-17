@@ -4,10 +4,10 @@
 \alias{cellcoal_install}
 \title{Install CellCoal}
 \usage{
-cellcoal_install(version = .cellcoal_supported, force = FALSE)
+cellcoal_install(version = "latest", force = FALSE)
 }
 \arguments{
-\item{version}{CellCoal version}
+\item{version}{CellCoal version, e.g. \code{"2.7.0"}, or \code{"latest"} for the latest release on GitHub}
 
 \item{force}{install again if this version is already installed}
 }
@@ -16,9 +16,10 @@ the path to the binary (invisibly)
 }
 \description{
 Downloads a release of CellCoal for this computer (Linux x86_64, macOS arm64 or x86_64, Windows x86_64)
-from GitHub, checks it against its SHA-256 checksum and unpacks it in the user data folder of scTreeSim
-(\code{tools::R_user_dir("scTreeSim", "data")}), where \code{\link[=cellcoal_path]{cellcoal_path()}} finds it. The release also contains
-the manual and examples of parameter and config files.
+from GitHub, by default the latest, checks it against its SHA-256 checksum and unpacks it in the user data
+folder of scTreeSim (\code{tools::R_user_dir("scTreeSim", "data")}), where \code{\link[=cellcoal_path]{cellcoal_path()}} finds it (the
+newest version installed first). The release also contains the manual and examples of parameter and config
+files.
 }
 \details{
 CellCoal can also be installed with Homebrew (\verb{brew tap dapogon/cellcoal https://github.com/dapogon/cellcoal}
@@ -30,6 +31,7 @@ Other CellCoal interface:
 \code{\link[=cellcoal_path]{cellcoal_path()}},
 \code{\link[=cellcoal_read]{cellcoal_read()}},
 \code{\link[=cellcoal_run]{cellcoal_run()}},
+\code{\link[=cellcoal_tree_file]{cellcoal_tree_file()}},
 \code{\link[=sim_cellcoal]{sim_cellcoal()}}
 }
 \concept{CellCoal interface}

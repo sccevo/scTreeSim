@@ -3,7 +3,7 @@
 # scTreeSim does not bundle it: cellcoal_install() downloads a release binary, cellcoal_path() finds it and
 # cellcoal_run() runs it in a folder of its own and reports what it wrote.
 #
-# What the code relies on (checked with CellCoal 2.7.0):
+# What the code relies on (checked with CellCoal 2.7.0 and 2.7.4):
 # - single-letter options take their value attached (-n10, -Ttree.nwk), and file and folder names can be
 #   at most 119 characters, so CellCoal runs inside the run folder with short relative names;
 # - the last -o wins over an earlier -o, `--output dir=` and `results_folder` in a config file, and a
@@ -86,21 +86,23 @@ cellcoal_docs <- function(open = FALSE) {
 #' Install CellCoal
 #'
 #' Downloads a release of CellCoal for this computer (Linux x86_64, macOS arm64 or x86_64, Windows x86_64)
-#' from GitHub, checks it against its SHA-256 checksum and unpacks it in the user data folder of scTreeSim
-#' (`tools::R_user_dir("scTreeSim", "data")`), where [cellcoal_path()] finds it. The release also contains
-#' the manual and examples of parameter and config files.
+#' from GitHub, by default the latest, checks it against its SHA-256 checksum and unpacks it in the user data
+#' folder of scTreeSim (`tools::R_user_dir("scTreeSim", "data")`), where [cellcoal_path()] finds it (the
+#' newest version installed first). The release also contains the manual and examples of parameter and config
+#' files.
 #'
 #' CellCoal can also be installed with Homebrew (`brew tap dapogon/cellcoal https://github.com/dapogon/cellcoal`
 #' then `brew install cellcoal`) or built from source; see [cellcoal_docs()].
 #'
-#' @param version CellCoal version
+#' @param version CellCoal version, e.g. `"2.7.0"`, or `"latest"` for the latest release on GitHub
 #' @param force install again if this version is already installed
 #'
 #' @return the path to the binary (invisibly)
 #' @family CellCoal interface
 #' @export
-cellcoal_install <- function(version = .cellcoal_supported, force = FALSE) {
+cellcoal_install <- function(version = "latest", force = FALSE) {
   stopifnot(is.character(version), length(version) == 1, is.logical(force), length(force) == 1)
+  if (identical(version, "latest")) version <- .cellcoal_latest()
   name <- paste0("cellcoal-", version, "-", .cellcoal_platform())
   windows <- grepl("windows", name)
   archive <- paste0(name, if (windows) ".zip" else ".tar.gz")
@@ -134,6 +136,19 @@ cellcoal_install <- function(version = .cellcoal_supported, force = FALSE) {
 
   message("CellCoal ", cellcoal_version(exe), " installed: ", exe)
   invisible(exe)
+}
+
+# version of the latest release on GitHub: .../releases/latest redirects to .../releases/tag/v<version>
+.cellcoal_latest <- function() {
+  headers <- tryCatch(curlGetHeaders(paste0(.cellcoal_repo, "/releases/latest"), redirect = FALSE),
+                      error = function(e) character())
+  location <- trimws(grep("^location:", headers, ignore.case = TRUE, value = TRUE))
+  version <- sub(".*/tag/v?", "", location)
+  if (length(version) != 1 || !grepl("^[0-9]+(\\.[0-9]+)*$", version)) {
+    stop("Could not find the latest release of CellCoal on GitHub. Give the version, e.g. cellcoal_install(\"",
+         .cellcoal_supported, "\"); see ", .cellcoal_repo, "/releases", call. = FALSE)
+  }
+  version
 }
 
 .check_sha256 <- function(file, sums) {
