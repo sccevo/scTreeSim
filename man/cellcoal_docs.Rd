@@ -23,6 +23,7 @@ Other CellCoal interface:
 \code{\link[=cellcoal_path]{cellcoal_path()}},
 \code{\link[=cellcoal_read]{cellcoal_read()}},
 \code{\link[=cellcoal_run]{cellcoal_run()}},
+\code{\link[=cellcoal_tree_file]{cellcoal_tree_file()}},
 \code{\link[=sim_cellcoal]{sim_cellcoal()}}
 }
 \concept{CellCoal interface}

@@ -57,13 +57,14 @@ branches, with their distances added.
 }
 \seealso{
 \code{\link[=clock_strict]{clock_strict()}}, \code{\link[=clock_relaxed]{clock_relaxed()}}, \code{\link[=spike]{spike()}} for clock models, \code{\link[=clock_tree]{clock_tree()}} to store
-and reuse a clock draw
+and reuse a clock draw, \code{\link[=cellcoal_tree_file]{cellcoal_tree_file()}} to write the tree for a run with options of your own
 
 Other CellCoal interface:
 \code{\link[=cellcoal_docs]{cellcoal_docs()}},
 \code{\link[=cellcoal_install]{cellcoal_install()}},
 \code{\link[=cellcoal_path]{cellcoal_path()}},
 \code{\link[=cellcoal_read]{cellcoal_read()}},
-\code{\link[=cellcoal_run]{cellcoal_run()}}
+\code{\link[=cellcoal_run]{cellcoal_run()}},
+\code{\link[=cellcoal_tree_file]{cellcoal_tree_file()}}
 }
 \concept{CellCoal interface}
