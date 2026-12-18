@@ -172,11 +172,11 @@ test_that("alpha and beta flip tip states only", {
 
   zeros <- sim(0L)
   expect_true(all(zeros[4:5, ] == "0"))
-  for (tip in 1:3) expect_within(mean(zeros[tip, ] == "1"), beta, tolerance_4se(beta, l))
+  for (tip in 1:3) expect_within(mean(zeros[tip, ] == "1"), alpha, tolerance_4se(alpha, l))
 
   ones <- sim(1L)
   expect_true(all(ones[4:5, ] == "1"))
-  for (tip in 1:3) expect_within(mean(ones[tip, ] == "0"), alpha, tolerance_4se(alpha, l))
+  for (tip in 1:3) expect_within(mean(ones[tip, ] == "0"), beta, tolerance_4se(beta, l))
 })
 
 test_that("alpha = beta = 1 flips every tip site", {
@@ -199,4 +199,42 @@ test_that("invalid inputs are rejected", {
   expect_error(sim_binary(tree, n_sites = 5, alpha = 1.5))
   expect_error(sim_binary(tree, n_sites = 5, beta = -0.1))
   expect_error(sim_binary(tree, n_sites = 5, write_as_string = NA))
+})
+
+test_that("site rates: invariant sites stay at the origin, in their positions, per sequence", {
+  withr::local_seed(2)
+  origin <- rep(c(0L, 1L), 100)
+  out <- sim_binary(tree, n_sites = 200, n_sequences = 2, origin_seq = origin, clock = clock_strict(3),
+                    site = site_gamma(shape = 1, prop_invariant = 0.3), write_as_string = FALSE)
+  rates <- attr(out, "site_rates")
+
+  expect_named(rates, c("binary_1", "binary_2"))
+  expect_false(identical(rates$binary_1, rates$binary_2))  # drawn per sequence
+  for (k in names(out)) {
+    changed <- colSums(sweep(as.matrix(out[[k]][-1]), 2, origin, "!=")) > 0
+    expect_false(any(changed[rates[[k]] == 0]))
+    expect_gt(mean(changed[rates[[k]] > 0]), 0.5)
+  }
+})
+
+test_that("site rates: each class diverges as its rate times the distance", {
+  withr::local_seed(3)
+  out <- sim_binary(tree, n_sites = 1e5, site = site_gamma(shape = 0.5, ncat = 3))
+  states <- site_matrix(out$binary_1)
+  rates <- attr(out, "site_rates")$binary_1
+  a <- which(out$node == 1)
+  b <- which(out$node == 2)
+
+  for (r in unique(rates)) {
+    observed <- mean(states[a, rates == r] != states[b, rates == r])
+    expect_lt(abs(observed - p_mismatch(1, 2 * r)), 0.006)  # > 3 standard errors
+  }
+})
+
+test_that("site rates: the same seed gives the same true sequence with and without error", {
+  sim <- function(...) {
+    withr::with_seed(4, sim_binary(tree, n_sites = 500, site = site_gamma(shape = 1), write_as_string = FALSE, ...))
+  }
+  internal <- -(1:3)  # errors only act on the tips
+  expect_identical(sim(alpha = 0.1, beta = 0.1)$binary_1[internal, ], sim()$binary_1[internal, ])
 })

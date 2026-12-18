@@ -94,6 +94,97 @@ test_that("exponential multipliers have mean 1 and P(m < 1) = 1 - exp(-1)", {
   expect_within(mean(m < 1), p, tolerance_4se(p, n))
 })
 
+# ---- clock_correlated ----
+
+test_that("clock_correlated validates its arguments", {
+  expect_s3_class(clock_correlated(0.3, sd = 0.5), "clock_model")
+  expect_equal(clock_correlated(0.3, sd = 0.5)[c("rate", "sd")], list(rate = 0.3, sd = 0.5))
+  expect_error(clock_correlated(), "sd")
+  expect_error(clock_correlated(-1, sd = 0.5), "rate")
+  for (bad in list(-0.1, NA_real_, Inf, c(0.1, 0.2), "0.5")) expect_error(clock_correlated(sd = bad), "sd")
+})
+
+test_that("correlated multipliers accumulate one lognormal step per branch from the origin", {
+  sd <- 0.5
+  clock <- clock_correlated(0.4, sd = sd)
+  set.seed(1)
+  s <- exp(sd * sqrt(lengths) * stats::rnorm(5) - sd^2 * lengths / 2)
+  # paths from the origin: root 4 (root edge) -> 3 and 5; 5 -> 1 and 2
+  m <- c(s[4] * s[5] * s[1], s[4] * s[5] * s[2], s[4] * s[3], s[4], s[4] * s[5])
+  expect_equal(withr::with_seed(1, distances(clock)), 0.4 * lengths * m)
+
+  # without a root edge the root's children start from 1
+  no_stem <- tree
+  no_stem@phylo$root.edge <- NULL
+  m <- c(s[5] * s[1], s[5] * s[2], s[3], 1, s[5])
+  expect_equal(withr::with_seed(1, distances(clock, no_stem)), 0.4 * c(1, 1, 1.5, 0, 0.5) * m)
+
+  expect_equal(distances(clock_correlated(0.4, sd = 0)), distances(clock_strict(0.4)))
+  withr::local_seed(2)
+  expect_false(isTRUE(all.equal(distances(clock), distances(clock))))  # new draw per call
+})
+
+test_that("correlated log multipliers have variance sd^2 * time and covary up to the split", {
+  sd <- 0.5
+  n <- 4000
+  x <- withr::with_seed(7, t(log(replicate(n, distances(clock_correlated(sd = sd)) / lengths))))
+  t_end <- c(2, 2, 2, 0.5, 1)  # time from the origin to the end of each branch
+  v <- sd^2 * t_end
+  expect_within(colMeans(exp(x)), 1, 4 * sqrt((exp(v) - 1) / n))
+  expect_within(colMeans(x), -v / 2, 4 * sqrt(v / n))
+  expect_within(apply(x, 2, stats::var), v, 4 * v * sqrt(2 / n))
+  # tips 1, 2 split at time 1; tips 1, 3 split at time 0.5
+  tol <- function(shared) 4 * sqrt((sd^4 * 2 * 2 + shared^2) / n)
+  expect_within(stats::cov(x[, 1], x[, 2]), sd^2 * 1, tol(sd^2 * 1))
+  expect_within(stats::cov(x[, 1], x[, 3]), sd^2 * 0.5, tol(sd^2 * 0.5))
+})
+
+test_that("correlated spikes are added to the clock distance and not scaled", {
+  plain <- withr::with_seed(8, distances(clock_correlated(0.4, sd = 0.5)))
+  spiked <- withr::with_seed(8, distances(clock_correlated(0.4, sd = 0.5, spike = spike(0.1))))
+  expect_equal(spiked - plain, c(0.1, 0.1, 0.1, 0, 0.1))
+})
+
+# ---- clock_random_local ----
+
+test_that("clock_random_local validates its arguments", {
+  expect_s3_class(clock_random_local(0.3, prob = 0.2, sd = 0.5), "clock_model")
+  for (bad in list(-0.1, 1.1, NA_real_, c(0.1, 0.2))) expect_error(clock_random_local(prob = bad, sd = 1), "prob")
+  expect_error(clock_random_local(prob = 0.1), "`sd` only")  # distribution rules as in clock_relaxed()
+})
+
+test_that("random local multipliers are redrawn (or multiplied) at shifts and inherited below them", {
+  # seed 1: nodes 1, 2 and 5 shift; node 5 is below the root (never shifts), nodes 1 and 2 are below node 5
+  set.seed(1); shifted <- stats::runif(5) < 0.5; z <- stats::rexp(5)
+  expect_equal(shifted, c(TRUE, TRUE, FALSE, FALSE, TRUE))
+  for (multiply in c(FALSE, TRUE)) {
+    clock <- clock_random_local(prob = 0.5, dist = "exponential", multiply = multiply)
+    below <- if (multiply) z[5] * z[1:2] else z[1:2]
+    expect_equal(withr::with_seed(1, distances(clock)), c(below, 1, 1, z[5]) * lengths,
+                 label = paste("multiply =", multiply))
+  }
+  expect_equal(distances(clock_random_local(0.4, prob = 0, sd = 1)), distances(clock_strict(0.4)))
+})
+
+# ---- clock_local ----
+
+test_that("clock_local validates its clades", {
+  expect_s3_class(clock_local(0.3, c("5" = 2)), "clock_model")
+  for (bad in list(2, c("5" = -1))) expect_error(clock_local(clades = bad), "clades")
+  for (bad in c("3", "9")) expect_error(distances(clock_local(clades = setNames(2, bad))), "internal")  # a tip, not in the tree
+})
+
+test_that("a local clock sets the rate of a clade, innermost clade first, with or without the stem", {
+  # tree: root 4 -> tip 3, node 5 -> tips 1, 2; relative rate 1 outside clades
+  local <- function(clades, stem = FALSE) distances(clock_local(clades = clades, stem = stem)) / lengths
+  expect_equal(local(c("5" = 3)), c(3, 3, 1, 1, 1))
+  expect_equal(local(c("5" = 3), stem = TRUE), c(3, 3, 1, 1, 3))
+  expect_equal(local(c("4" = 2)), c(2, 2, 2, 1, 2))                 # root clade: the root edge only with the stem
+  expect_equal(local(c("4" = 2), stem = TRUE), rep(2, 5))
+  expect_equal(local(c("5" = 3, "4" = 2)), c(3, 3, 2, 1, 2))       # inner replaces outer, no product
+  expect_equal(distances(clock_local(0.4, c("5" = 3))), 0.4 * lengths * c(3, 3, 1, 1, 1))
+})
+
 # ---- clock_tree, distance_tree ----
 
 test_that("the root distance is the root edge, or 0 without one", {

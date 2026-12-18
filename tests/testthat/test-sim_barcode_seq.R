@@ -167,3 +167,15 @@ test_that("a mismatching tree origin raises a warning", {
                  "origin")
   expect_no_warning(sim_barcode_seq(tree, n_barcodes = 1, n_sites = 3, edit_rate = 1, edit_probs = 1))
 })
+
+test_that("sim_barcode_seq: the clock scales editing but not silencing", {
+  tr <- small_barcode_tree()
+  run <- function(...) {
+    withr::local_seed(20)
+    sim_barcode_seq(tr, n_barcodes = 30, n_sites = 4, edit_probs = c(0.5, 0.5), silencing_rate = 0.2, ...)
+  }
+  out <- run(edit_rate = 1, clock = clock_strict(2))
+  expect_equal(out, run(edit_rate = 2), ignore_attr = TRUE)
+  expect_equal(attr(out, "branch_rates"), rep(2, 5))
+  expect_equal(attr(run(edit_rate = 1), "branch_rates"), rep(1, 5))
+})
