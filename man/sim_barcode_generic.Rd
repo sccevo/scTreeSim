@@ -14,7 +14,9 @@ sim_barcode_generic(
   dropout_prob = 0,
   missing_state = "-",
   write_as_string = TRUE,
-  sequential = TRUE
+  sequential = TRUE,
+  clock = clock_strict(),
+  silencing_clock = TRUE
 )
 }
 \arguments{
@@ -25,12 +27,14 @@ are sampled cells at present (e.g. from \code{\link[=sim_adb_origin_samp]{sim_ad
 
 \item{n_sites}{number of target sites per barcode}
 
-\item{edit_rate}{scalar or length-\code{n_barcodes} editing rate(s) per barcode
-(a number is constant in time). Time- and type-dependent rates are described by
+\item{edit_rate}{scalar or length-\code{n_barcodes} editing rate(s) per barcode, in events per unit of time:
+per barcode if \code{sequential = TRUE}, per site otherwise, where it is the hazard of the single
+possible edit (a number is constant in time). Time- and type-dependent rates are described by
 \code{\link[=barcode_rate]{barcode_rate()}}, with time profiles from \link{rate_profiles}.}
 
 \item{edit_probs}{numeric vector of length E, summing to 1: the relative
-frequencies of the edit outcomes. If named, the names are the labels of the
+frequencies of the edit outcomes, shared by all barcodes; or a matrix with one row per barcode,
+each summing to 1. If named (names or column names), the names are the labels of the
 outcomes written to the barcodes (e.g. \code{c(A = 0.7, T = 0.3)}); otherwise
 the outcomes are labelled 1,...,E.}
 
@@ -52,6 +56,16 @@ different from the unedited state "0" and the outcome labels}
 unedited site is edited, at rate \code{edit_rate}), and silencing and dropout affect the
 whole barcode (SciPhy-like). If \code{FALSE}, every unedited site is edited independently at rate
 \code{edit_rate}, and silencing and dropout act on each site independently (TiDeTree-like).}
+
+\item{clock}{a clock model, e.g. \code{\link[=clock_strict]{clock_strict()}} or \code{\link[=clock_relaxed]{clock_relaxed()}}, drawn once and shared by all
+barcodes. It multiplies the rates on each branch, on top of any time profile of \code{\link[=barcode_rate]{barcode_rate()}}.
+Keep its rate at 1 (the default leaves the rates unchanged) and set the overall level in
+\code{edit_rate}. A spike adds a burst at the division starting a branch, weighted by the time profile at
+that division.}
+
+\item{silencing_clock}{if \code{TRUE} (default), the clock also multiplies the silencing rate (as in TiDeTree);
+if \code{FALSE}, silencing is not affected by the clock (as in the missing-data model of SciPhy).
+Spikes add silencing events at divisions only if \code{TRUE}.}
 }
 \value{
 if \code{write_as_string = TRUE}, a data frame with one row per node in the tree and one column
@@ -61,6 +75,8 @@ each entry a string of \code{n_sites} positions separated by "_"
 (every site reads \code{missing_state} once a barcode is silenced or dropped out).
 If \code{write_as_string = FALSE}, a named list (\code{barcode_1}, ...) with one data frame per barcode,
 with one row per node and (character) columns \code{node}, \code{site_1}, ..., \code{site_<n_sites>}.
+The attribute \code{branch_rates} holds the clock rate times multiplier of the
+branch ending in each node.
 }
 \description{
 Simulator of generic lineage barcodes

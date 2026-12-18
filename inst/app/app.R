@@ -106,10 +106,12 @@ snv_code <- function(p) {
   paste(c(sprintf("set.seed(%s)", fmt_num(p$seed)),
           sprintf("clock <- %s", p$clock),
           "ct <- clock_tree(tree, clock)  # one draw of the clock, shared by all sites",
+          if (!is.null(p$site)) sprintf("site <- %s", p$site),
           sprintf("nuc_freq <- %s", fmt_vec(p$pi_raw)), "nuc_freq <- nuc_freq / sum(nuc_freq)",
           origin,
-          sprintf("snv <- sim_gt16_nt_diploid(ct, n_sites = %s, rates = %s, pi = nuc_freq,\n                            origin_seq = origin_seq, clock = NULL, epsilon = %s, delta = %s)",
-                  fmt_num(p$n_sites), fmt_vec(p$rates), fmt_num(p$epsilon), fmt_num(p$delta)),
+          sprintf("snv <- sim_gt16_nt_diploid(ct, n_sites = %s, rates = %s, pi = nuc_freq,\n                            origin_seq = origin_seq, clock = NULL, %sepsilon = %s, delta = %s)",
+                  fmt_num(p$n_sites), fmt_vec(p$rates), if (is.null(p$site)) "" else "site = site, ", fmt_num(p$epsilon),
+                  fmt_num(p$delta)),
           "# plot_sim_snv(ct, snv)"), collapse = "\n")
 }
 
@@ -164,14 +166,16 @@ cellcoal_layer <- function(tree, cells, run, replicate = 1) {
 bin_code <- function(p) {
   call <- function(var, alpha, beta) {
     c(sprintf("set.seed(%s)  # the error is drawn after the sequence: the same seed gives the same true sequence", fmt_num(p$seed + 1)),
-      sprintf("%s <- sim_binary(ct, n_sites = %s, n_sequences = %s, lambda = %s,\n                  origin_seq = origin_seq, clock = NULL, alpha = %s, beta = %s)",
-              var, fmt_num(p$n_sites), fmt_num(p$n_sequences), fmt_num(p$lambda), fmt_num(alpha), fmt_num(beta)))
+      sprintf("%s <- sim_binary(ct, n_sites = %s, n_sequences = %s, lambda = %s,\n                  origin_seq = origin_seq, clock = NULL, %salpha = %s, beta = %s)",
+              var, fmt_num(p$n_sites), fmt_num(p$n_sequences), fmt_num(p$lambda), if (is.null(p$site)) "" else "site = site, ",
+              fmt_num(alpha), fmt_num(beta)))
   }
   origin <- switch(p$origin, random = "origin_seq <- NULL  # drawn from the equilibrium", zeros = sprintf("origin_seq <- rep(0L, %s)", fmt_num(p$n_sites)),
                    ones = sprintf("origin_seq <- rep(1L, %s)", fmt_num(p$n_sites)),
                    custom = sprintf('origin_seq <- as.integer(strsplit("%s", "")[[1]])  # a custom sequence', p$custom_seq))
   true <- if ((p$alpha > 0 || p$beta > 0) && p$n_sequences == 1) c("# the same sequence without the error", call("bin_true", 0, 0))
-  paste(c(sprintf("set.seed(%s)", fmt_num(p$seed)), sprintf("clock <- %s", p$clock), "ct <- clock_tree(tree, clock)", origin,
+  paste(c(sprintf("set.seed(%s)", fmt_num(p$seed)), sprintf("clock <- %s", p$clock), "ct <- clock_tree(tree, clock)",
+          if (!is.null(p$site)) sprintf("site <- %s", p$site), origin,
           call("bin", p$alpha, p$beta), true, "# plot_sim_binary(ct, bin)"), collapse = "\n")
 }
 
@@ -198,7 +202,9 @@ bc_code <- function(p) {
   } else {
     c(sprintf("set.seed(%s)", fmt_num(p$seed)), sprintf("edit_probs <- %s", fmt_vec(p$edit_probs)))
   }
-  paste(c(probs, sprintf("bc <- %s", call), "# plot_sim_barcodes(tree, bc, n_edits = length(edit_probs))"), collapse = "\n")
+  paste(c(probs, sprintf("bc <- %s", call), "# plot_sim_barcodes(tree, bc, n_edits = length(edit_probs))",
+           sprintf("# summarize_barcodes(tree, bc%s)", if (identical(p$model, "generic")) "" else ", missing_state = length(edit_probs) + 1L"),
+           "# plot_sim_barcode_stats(tree, bc, \"time\")  # and plot_sim_barcode_panel(tree, bc, row = \"composition\" or \"distances\")"), collapse = "\n")
 }
 
 # a prior (sim_prior()) as R code
@@ -383,6 +389,37 @@ priorServer <- function(id, defaults, min_lower = -Inf) {
 }
 
 # ======================================================================================================
+# Site model module (mutations and binary trait)
+# ======================================================================================================
+
+siteUI <- function(id) {
+  ns <- NS(id)
+  tagList(
+    checkboxInput(ns("use"), "Gamma rate variation across sites", value = FALSE),
+    conditionalPanel("input.use", ns = ns,
+      helpText("Each site falls into one of the rate categories of a gamma distribution, or is invariant."),
+      numericInput(ns("shape"), "Shape (smaller = more variation)", value = 0.5, min = 0.01, step = 0.1),
+      numericInput(ns("ncat"), "Number of rate categories", value = 4, min = 1, step = 1),
+      numericInput(ns("prop_invariant"), "Proportion of invariant sites", value = 0, min = 0, max = 0.99, step = 0.05))
+  )
+}
+
+# returns a reactive with the site_gamma() call as R code, NULL without rate variation
+siteServer <- function(id) {
+  moduleServer(id, function(input, output, session) {
+    reactive({
+      if (!isTRUE(input$use)) return(NULL)
+      validate(need(!anyNA(c(input$shape, input$ncat, input$prop_invariant)), "All site model parameters must be filled in."))
+      # checks the values
+      tryCatch(site_gamma(input$shape, input$ncat, input$prop_invariant),
+               error = function(e) validate(need(FALSE, conditionMessage(e))))
+      sprintf("site_gamma(shape = %s, ncat = %s, prop_invariant = %s)",
+              fmt_num(input$shape), fmt_num(input$ncat), fmt_num(input$prop_invariant))
+    })
+  })
+}
+
+# ======================================================================================================
 # Clock module (mutations and binary trait)
 # ======================================================================================================
 
@@ -390,8 +427,8 @@ priorServer <- function(id, defaults, min_lower = -Inf) {
 clockUI <- function(id, default_rate = 0.15, default_spike = 0.05, compact = FALSE) {
   ns <- NS(id)
   type <- selectInput(ns("type"), "Clock model",
-                      choices = c("Strict" = "strict", "Relaxed, lognormal" = "lognormal",
-                                  "Relaxed, gamma" = "gamma", "Relaxed, exponential" = "exponential"))
+                      choices = c("Strict" = "strict", "Relaxed" = "relaxed", "Correlated relaxed" = "correlated",
+                                  "Random local" = "random_local"))
   rate <- numericInput(ns("rate"), if (compact) "Rate (per diploid site per unit of time)" else
                          "Rate (expected substitutions per site per unit of time)", value = default_rate,
                        min = 0, step = 0.05)
@@ -407,10 +444,21 @@ clockUI <- function(id, default_rate = 0.15, default_spike = 0.05, compact = FAL
                            "random seed of the tab: two tabs with the same seed and the same clock settings get the ",
                            "same draw."),
     if (compact) fluidRow(column(6, type), column(6, rate)) else tagList(type, rate),
-    conditionalPanel("input.type == 'lognormal'", ns = ns,
-                     numericInput(ns("sd"), "SD of the log multipliers of the rate", value = 1, min = 0, step = 0.1)),
-    conditionalPanel("input.type == 'gamma'", ns = ns,
-                     numericInput(ns("shape"), "Shape of the multipliers of the rate", value = 2, min = 0.01, step = 0.5)),
+    conditionalPanel("input.type == 'random_local'", ns = ns,
+      if (!compact) helpText("Each branch changes its rate with the given probability, and all its descendants keep the new rate until the next change."),
+      numericInput(ns("prob"), "Probability that a branch changes the rate", value = 0.1, min = 0, max = 1, step = 0.05),
+      checkboxInput(ns("multiply"), "A change multiplies the inherited rate (otherwise it replaces it)", value = FALSE)),
+    conditionalPanel("input.type == 'correlated'", ns = ns,
+      if (!compact) helpText("Each branch starts from the rate of its parent and drifts, so related branches have similar rates. The spread of the ",
+                             "log rates grows with the time since the origin, as SD x sqrt(time)."),
+      numericInput(ns("corr_sd"), "SD of the change of the log rate per square root of a time unit", value = 0.5, min = 0, step = 0.1)),
+    conditionalPanel("input.type == 'relaxed' || input.type == 'random_local'", ns = ns,
+      selectInput(ns("dist"), "Distribution of the multipliers of the rate",
+                  choices = c("Lognormal" = "lognormal", "Gamma" = "gamma", "Exponential" = "exponential")),
+      conditionalPanel("input.dist == 'lognormal'", ns = ns,
+                       numericInput(ns("sd"), "SD of the log multipliers", value = 1, min = 0, step = 0.1)),
+      conditionalPanel("input.dist == 'gamma'", ns = ns,
+                       numericInput(ns("shape"), "Shape of the multipliers", value = 2, min = 0.01, step = 0.5))),
     checkboxInput(ns("spike"), "Division-triggered spikes", value = FALSE),
     conditionalPanel("input.spike", ns = ns,
       if (compact) helpText("Spikes need 'Keep single-child nodes' in the tree tab.") else
@@ -422,7 +470,8 @@ clockUI <- function(id, default_rate = 0.15, default_spike = 0.05, compact = FAL
   )
 }
 
-# returns a reactive with list(clock = the clock model (clock_strict() / clock_relaxed(), with or without spike()),
+# returns a reactive with list(clock = the clock model (clock_strict() / clock_relaxed() / clock_correlated() /
+# clock_random_local(), with or without spike()),
 # code = the same call as R code)
 clockServer <- function(id) {
   moduleServer(id, function(input, output, session) {
@@ -437,18 +486,31 @@ clockServer <- function(id) {
         spk_code <- sprintf(", spike = spike(mean = %s, shape = %s)", fmt_num(input$spike_mean), fmt_num(shape))
       }
       rate <- fmt_num(input$rate)
-      tryCatch(
-        switch(input$type,
-          strict      = list(clock = clock_strict(input$rate, spike = spk),
-                             code = sprintf("clock_strict(%s%s)", rate, spk_code)),
-          lognormal   = { req(input$sd)
-                          list(clock = clock_relaxed(input$rate, "lognormal", sd = input$sd, spike = spk),
-                               code = sprintf('clock_relaxed(%s, "lognormal", sd = %s%s)', rate, fmt_num(input$sd), spk_code)) },
-          gamma       = { req(input$shape)
-                          list(clock = clock_relaxed(input$rate, "gamma", shape = input$shape, spike = spk),
-                               code = sprintf('clock_relaxed(%s, "gamma", shape = %s%s)', rate, fmt_num(input$shape), spk_code)) },
-          exponential = list(clock = clock_relaxed(input$rate, "exponential", spike = spk),
-                             code = sprintf('clock_relaxed(%s, "exponential"%s)', rate, spk_code))),
+      tryCatch({
+        if (input$type == "strict") {
+          return(list(clock = clock_strict(input$rate, spike = spk), code = sprintf("clock_strict(%s%s)", rate, spk_code)))
+        }
+        if (input$type == "correlated") {
+          req(input$corr_sd)
+          return(list(clock = clock_correlated(input$rate, input$corr_sd, spike = spk),
+                      code = sprintf("clock_correlated(%s, sd = %s%s)", rate, fmt_num(input$corr_sd), spk_code)))
+        }
+        req(input$dist)
+        par <- switch(input$dist, lognormal = { req(input$sd); list(sd = input$sd) },
+                      gamma = { req(input$shape); list(shape = input$shape) }, exponential = list())
+        par_code <- paste0(sprintf(", %s = %s", names(par), vapply(par, fmt_num, "")), collapse = "")
+        if (input$type == "relaxed") {
+          list(clock = do.call(clock_relaxed, c(list(input$rate, input$dist), par, list(spike = spk))),
+               code = sprintf('clock_relaxed(%s, "%s"%s%s)', rate, input$dist, par_code, spk_code))
+        } else {
+          req(input$prob)
+          multiply <- isTRUE(input$multiply)
+          list(clock = do.call(clock_random_local, c(list(input$rate, input$prob, input$dist), par,
+                                                     list(multiply = multiply, spike = spk))),
+               code = sprintf('clock_random_local(%s, %s, "%s"%s, multiply = %s%s)', rate, fmt_num(input$prob),
+                              input$dist, par_code, multiply, spk_code))
+        }
+      },
         error = function(e) validate(need(FALSE, conditionMessage(e))))
     })
   })
@@ -470,6 +532,9 @@ parse_probs <- function(txt) {
 
 # plot height (pixels) that grows with the number of cells that are drawn (at most MAX_CELLS_PLOT: above that the plots show
 # a random subsample), for the heatmaps of the layers
+# a plot of the Statistics tab: all have the same height
+stat_plot <- function(id) plotOutput(id, height = "320px", fill = FALSE)
+
 layer_plot_height <- function(tree_fun, per_tip, min_height = 420, max_height = 1100) {
   function() {
     n_tips <- tryCatch(length(tree_fun()@phylo$tip.label), error = function(e) 0)
@@ -715,6 +780,7 @@ ui <- page_navbar(
             hr(),
             h6("Clock"),
             clockUI("snv_clock"),
+            siteUI("snv_site"),
             hr(),
             h6("Sequencing error at the tips"),
             numericInput("snv_epsilon", "ε: amplification and sequencing error", value = 0, min = 0, max = 1, step = 0.05),
@@ -800,10 +866,11 @@ ui <- page_navbar(
         hr(),
         h6("Clock"),
         clockUI("bin_clock"),
+        siteUI("bin_site"),
         hr(),
         h6("Error at the tips"),
-        numericInput("bin_alpha", "α: false negative rate (1 read as 0)", value = 0, min = 0, max = 1, step = 0.05),
-        numericInput("bin_beta", "β: false positive rate (0 read as 1)", value = 0, min = 0, max = 1, step = 0.05),
+        numericInput("bin_alpha", "α: false positive probability (0 read as 1)", value = 0, min = 0, max = 1, step = 0.05),
+        numericInput("bin_beta", "β: false negative probability (1 read as 0)", value = 0, min = 0, max = 1, step = 0.05),
         hr(),
         h6("Display"),
         checkboxInput("bin_errors", "Mark the errors (false positives and negatives; one sequence only)", value = FALSE),
@@ -875,11 +942,17 @@ ui <- page_navbar(
             actionButton("sim_bc", "Simulate barcodes", class = "btn-primary btn-sm"),
             downloadButton("download_bc", "Download (.rds)", class = "btn-outline-secondary btn-sm"))
       ),
-      card(card_header("Barcodes of the cells (grey = unedited, colours = edit outcomes, pink = missing)"),
-           card_body(fillable = FALSE, style = "overflow-y: auto;",
-                     uiOutput("bc_note"),
-                     plotOutput("bc_plot", height = "auto", fill = FALSE),
-                     verbatimTextOutput("bc_summary")))
+      navset_card_underline(
+        nav_panel("Barcodes",
+                  card_body(fillable = FALSE, style = "overflow-y: auto;",
+                            p(class = "text-muted small", "Grey = unedited, colours = edit outcomes, pink = missing."),
+                            uiOutput("bc_note"),
+                            plotOutput("bc_plot", height = "auto", fill = FALSE))),
+        nav_panel("Statistics",
+                  card_body(fillable = FALSE, style = "overflow-y: auto;",
+                            verbatimTextOutput("bc_summary"),
+                            stat_plot("bc_composition"), stat_plot("bc_time"), stat_plot("bc_distances")))
+      )
     )
   ),
 
@@ -1180,6 +1253,7 @@ server <- function(input, output, session) {
   }
 
   snv_clock <- clockServer("snv_clock")
+  snv_site <- siteServer("snv_site")
 
   # what the app understood of the custom sequence at the origin
   custom_info <- function(x, valid, what) {
@@ -1209,7 +1283,7 @@ server <- function(input, output, session) {
            "ε and δ must be probabilities.")
     )
     clock <- snv_clock()
-    code <- snv_code(list(seed = input$snv_seed, clock = clock$code, n_sites = n_sites, rates = rates, pi_raw = pi_raw,
+    code <- snv_code(list(seed = input$snv_seed, clock = clock$code, site = snv_site(), n_sites = n_sites, rates = rates, pi_raw = pi_raw,
                           origin = input$snv_origin, custom_seq = custom_seq, epsilon = input$snv_epsilon, delta = input$snv_delta))
     withProgress(message = "Simulating mutations...", value = 0.5, {
       tryCatch({
@@ -1344,6 +1418,7 @@ server <- function(input, output, session) {
 
   # ---- Binary trait (binary sites) -------------------------------------------------------------
   bin_clock <- clockServer("bin_clock")
+  bin_site <- siteServer("bin_site")
 
   bin_sim <- eventReactive(input$sim_bin, {
     tr <- tree_sim()
@@ -1362,7 +1437,7 @@ server <- function(input, output, session) {
     clock <- bin_clock()
     # the true sequence can only be recovered for one sequence: with several, the error draws of one sequence shift the
     # random numbers of the next
-    code <- bin_code(list(seed = input$bin_seed, clock = clock$code, n_sites = n_sites,
+    code <- bin_code(list(seed = input$bin_seed, clock = clock$code, site = bin_site(), n_sites = n_sites,
                           n_sequences = input$bin_n_sequences, lambda = input$bin_lambda, origin = input$bin_origin, custom_seq = custom_seq,
                           alpha = input$bin_alpha, beta = input$bin_beta))
     withProgress(message = "Simulating the binary trait...", value = 0.5, {
@@ -1440,6 +1515,15 @@ server <- function(input, output, session) {
     plot_sim_barcodes(s$tree, s$bc, n_edits = s$n_edits, missing_state = s$missing_state)
   }, height = layer_plot_height(tree_sim, per_tip = 6))
 
+  # the plots of the information content: the same call for each plot
+  bc_stats_plot <- function(plot_fun, ...) {
+    need_press("sim_bc", "Press 'Simulate barcodes' to simulate barcodes on the tree.")
+    s <- bc_sim()
+    plot_fun(s$tree, s$bc, ..., missing_state = s$missing_state, n_edits = s$n_edits)
+  }
+  output$bc_composition <- renderPlot(bc_stats_plot(plot_sim_barcode_panel, row = "composition"))
+  output$bc_distances <- renderPlot(bc_stats_plot(plot_sim_barcode_panel, row = "distances"))
+  output$bc_time <- renderPlot(bc_stats_plot(plot_sim_barcode_stats, which = "events_time"))
   output$bc_summary <- renderText({ need_press("sim_bc", ""); { b <- bc_sim(); format(summarize_barcodes(b$tree, b$bc, b$missing_state)) } })
   layer_download("download_bc", "sim_barcodes_", function() layer_ready("sim_bc"), bc_sim, "press 'Simulate barcodes' first.")
 

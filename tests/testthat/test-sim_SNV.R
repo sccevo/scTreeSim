@@ -362,3 +362,17 @@ test_that("observed genotypes at the tips follow the error distribution", {
   keep <- expected * 3000 > 10
   expect_gt(stats::chisq.test(observed[keep], p = expected[keep] / sum(expected[keep]))$p.value, 0.001)
 })
+
+test_that("site rates: invariant SNV sites keep the origin genotype", {
+  withr::local_seed(2)
+  origin <- c(strrep("A", 200), strrep("C", 200))
+  out <- sim_gt16_nt_diploid(tree, origin_seq = origin, clock = clock_strict(3),
+                             site = site_gamma(shape = 1, prop_invariant = 0.3))
+  rates <- attr(out, "site_rates")
+  genotypes <- do.call(rbind, split_sites(out$true$genotype))
+  changed <- colSums(genotypes != "AC") > 0
+
+  expect_length(rates, 200)
+  expect_false(any(changed[rates == 0]))
+  expect_gt(mean(changed[rates > 0]), 0.5)
+})

@@ -29,16 +29,20 @@ struct RateProcess {
   bool thinning;
   IntegerVector ptr;
   NumericVector start, end, max;
+  NumericVector extra;  // thinning only: expected extra events per unit base rate (clock spikes)
+  bool has_extra;
   Function g;
 
   explicit RateProcess(const List& p)
     : scale(as<NumericVector>(p["scale"])), thinning(!Rf_isNull(p["g"])),
+      has_extra(p.containsElementNamed("extra")),
       g(thinning ? as<Function>(p["g"]) : Function("identity")) {
     if (thinning) {
       ptr = as<IntegerVector>(p["ptr"]);
       start = as<NumericVector>(p["start"]);
       end = as<NumericVector>(p["end"]);
       max = as<NumericVector>(p["max"]);
+      if (has_extra) extra = as<NumericVector>(p["extra"]);
     }
   }
 
@@ -46,13 +50,13 @@ struct RateProcess {
   int count(double base, int i, int cap) {
     if (cap <= 0) return 0;
     double mult = base * scale[i];
-    if (!(mult > 0)) return 0;
     if (!thinning) {
+      if (!(mult > 0)) return 0;
       if (cap == 1) return unif_rand() < -std::expm1(-mult);
       return (int) std::min(R::rpois(mult), (double) cap);
     }
     int n = 0;
-    for (int k = ptr[i]; k < ptr[i + 1]; k++) {
+    for (int k = ptr[i]; k < ptr[i + 1] && mult > 0; k++) {
       double bound = mult * max[k];
       if (!(bound > 0)) continue;
       double t = start[k];
@@ -66,6 +70,7 @@ struct RateProcess {
         }
       }
     }
+    if (has_extra && base * extra[i] > 0) n = (int) std::min(n + R::rpois(base * extra[i]), (double) cap);
     return n;
   }
 };
@@ -77,18 +82,18 @@ IntegerVector sim_barcodes_cpp(IntegerVector parent, IntegerVector child, Intege
                                NumericVector edit_base, List edit_process,
                                NumericVector silencing_base, List silencing_process,
                                NumericVector dropout_base, NumericVector dropout_mult,
-                               NumericVector edit_probs) {
+                               NumericMatrix edit_probs) {
   // parent, child: branches in preorder (1-based node ids, parent 0 = the origin, for the root edge)
   // tips: tip nodes (1-based), dropout_mult: type multiplier of the dropout probability of each tip
   const int n_nodes = child.size();
-  const int n_outcomes = edit_probs.size();
+  const int n_outcomes = edit_probs.ncol();  // edit_probs: barcodes x outcomes
   const int missing = n_outcomes + 1;
 
   RateProcess edit(edit_process), silencing(silencing_process);
 
+  // cumulative probabilities of the outcomes of the current barcode
   std::vector<double> cum(n_outcomes);
   double total = 0.0;
-  for (int k = 0; k < n_outcomes; k++) cum[k] = (total += edit_probs[k]);
   // first outcome whose cumulative probability exceeds the draw (zero-probability outcomes never are)
   auto draw_outcome = [&]() {
     int k = std::upper_bound(cum.begin(), cum.end(), unif_rand() * total) - cum.begin();
@@ -102,6 +107,8 @@ IntegerVector sim_barcodes_cpp(IntegerVector parent, IntegerVector child, Intege
 
   for (int bc = 0; bc < n_barcodes; bc++) {
     const double e_base = edit_base[bc], s_base = silencing_base[bc];
+    total = 0.0;
+    for (int k = 0; k < n_outcomes; k++) cum[k] = (total += edit_probs(bc, k));
 
     for (int b = 0; b < n_nodes; b++) {
       const int node = child[b] - 1;

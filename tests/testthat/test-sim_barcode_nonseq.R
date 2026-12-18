@@ -24,8 +24,10 @@ test_that("no edits happen without edit rates or outside the editing window", {
                             edit_height = tree_age, edit_duration = tree_age)
   expect_true(all(unlist(out[-1]) == 0))
 
-  out <- sim_barcode_nonseq(tree, n_targets = 5, edit_rate = 5, edit_probs = 1, silencing_rate = 0,
-                            edit_height = tree_age + 10, edit_duration = 1)
+  expect_warning(
+    out <- sim_barcode_nonseq(tree, n_targets = 5, edit_rate = 5, edit_probs = 1, silencing_rate = 0,
+                              edit_height = tree_age + 10, edit_duration = 1),
+    "does not overlap")
   expect_true(all(unlist(out[-1]) == 0))
 })
 
@@ -96,6 +98,14 @@ test_that("the default editing window starts at the origin, including the root e
   expect_true(all(unlist(out[out$node == tree_df$node[tree_df$parent == tree_df$node], -1]) == 1))
 })
 
+test_that("sim_barcode_nonseq warns if the editing window misses the tree", {
+  tr <- small_barcode_tree()  # origin at time 2
+  args <- list(tr, n_targets = 2, edit_rate = 1, edit_probs = 1)
+  expect_warning(do.call(sim_barcode_nonseq, c(args, list(edit_height = 5, edit_duration = 1))), "does not overlap")
+  expect_warning(do.call(sim_barcode_nonseq, c(args, list(edit_height = 1, edit_duration = 0))), "does not overlap")
+  expect_no_warning(do.call(sim_barcode_nonseq, c(args, list(edit_height = 2.5, edit_duration = 1))))
+})
+
 test_that("missing_state defaults to E + 1 and its type sets the column type", {
   args <- list(tree, n_targets = 3, edit_rate = 1, edit_probs = c(0.5, 0.5), dropout_prob = 1)
   tips <- tree_df$node %in% tip_nodes
@@ -117,4 +127,16 @@ test_that("a mismatching tree origin raises a warning", {
   tree_bad_origin@phylo$origin <- tree@phylo$origin + 1
   expect_warning(sim_barcode_nonseq(tree_bad_origin, n_targets = 3, edit_rate = 1, edit_probs = 1), "origin")
   expect_no_warning(sim_barcode_nonseq(tree, n_targets = 3, edit_rate = 1, edit_probs = 1))
+})
+
+test_that("sim_barcode_nonseq: the clock scales editing and silencing", {
+  tr <- small_barcode_tree()
+  run <- function(...) {
+    withr::local_seed(21)
+    sim_barcode_nonseq(tr, n_targets = 30, edit_probs = c(0.5, 0.5), ...)
+  }
+  out <- run(edit_rate = 1, silencing_rate = 0.1, clock = clock_strict(2))
+  expect_equal(out, run(edit_rate = 2, silencing_rate = 0.2), ignore_attr = TRUE)
+  expect_equal(attr(out, "branch_rates"), rep(2, 5))
+  expect_error(run(edit_rate = 1, clock = "strict"), "clock_model")
 })

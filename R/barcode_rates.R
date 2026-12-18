@@ -154,40 +154,6 @@ barcode_rate <- function(base, time = NULL, by_type = NULL) {
   x
 }
 
-# types of the tree nodes, checked against the `by_type` multipliers of the rates
-# (NULL if none of the rates depends on the type). Edit and silencing act on every branch,
-# dropout only at the tips, so only the tip types need a (non-NA) dropout multiplier.
-.check_node_types <- function(tree_df, edit_rate, silencing_rate, dropout_prob, tip_nodes) {
-  rates <- list(edit_rate = edit_rate, silencing_rate = silencing_rate, dropout_prob = dropout_prob)
-  if (all(vapply(rates, function(r) is.null(r$by_type), logical(1)))) return(NULL)
-  if (!"type" %in% names(tree_df) || anyNA(tree_df$type) || any(tree_df$type < 0) ||
-      any(tree_df$type != round(tree_df$type))) {
-    stop("`by_type` needs a `type` (0, 1, ...) for every node of the tree.", call. = FALSE)
-  }
-  node_type <- stats::setNames(tree_df$type, tree_df$node)
-  used_types <- list(
-    edit_rate = unique(node_type), silencing_rate = unique(node_type),
-    dropout_prob = unique(node_type[as.character(tip_nodes)])
-  )
-  for (name in names(rates)) {
-    by_type <- rates[[name]]$by_type
-    if (is.null(by_type)) next
-    if (length(by_type) <= max(node_type)) {
-      stop("`by_type` of `", name, "` must have an entry for every type 0, ..., ", max(node_type), ".", call. = FALSE)
-    }
-    if (anyNA(by_type[used_types[[name]] + 1])) {
-      stop("`by_type` of `", name, "` is NA for a type that occurs where it is used",
-           if (name == "dropout_prob") " (the tips)." else " (any node).", call. = FALSE)
-    }
-  }
-  node_type
-}
-
-# multiplier of a rate on a branch ending in a node of the given type
-.type_multiplier <- function(rate, type) {
-  if (is.null(rate$by_type)) 1 else rate$by_type[type + 1]
-}
-
 # Integral of a closed-form profile (`pexp`) over each branch [t0, t1] (vectorised over branches)
 .profile_integral <- function(pexp, t0, t1) {
   lo <- c(-Inf, pexp$breaks)
@@ -210,10 +176,19 @@ barcode_rate <- function(base, time = NULL, by_type = NULL) {
 # node i spans [t0[i], t1[i]] (time since the origin), and its type multiplies the rate by mult[i].
 # Closed-form profiles give the integrated rate of each branch; otherwise each branch is cut at the
 # breakpoints of the profile into pieces with their bounds, for thinning.
-.rate_process <- function(rate, t0, t1, mult) {
+#
+# A clock multiplies the rate of each branch by `clock_rate` (distance per unit of time). A `spike` is an
+# extra distance at the division starting the branch (time t0), weighted by the profile there, so it
+# adds `mult * spike * g(t0)` to the expected number of events. For thinning it is returned
+# separately as `extra`.
+.rate_process <- function(rate, t0, t1, mult, clock_rate = 1, spike = 0) {
   profile <- rate$time
+  has_spike <- any(spike > 0)
+  extra <- if (has_spike) mult * spike * vapply(t0, profile$g, numeric(1))
   if (!is.null(profile$pexp)) {
-    return(list(scale = mult * .profile_integral(profile$pexp, t0, t1), g = NULL))
+    scale <- mult * clock_rate * .profile_integral(profile$pexp, t0, t1)
+    if (has_spike) scale <- scale + extra
+    return(list(scale = scale, g = NULL))
   }
   pieces <- lapply(seq_along(t0), function(i) {
     cuts <- sort(unique(c(t0[i], t1[i], profile$breaks)))
@@ -223,7 +198,9 @@ barcode_rate <- function(base, time = NULL, by_type = NULL) {
     list(start = a, end = b, max = as.numeric(mapply(profile$max, a, b)))
   })
   n_pieces <- vapply(pieces, function(p) length(p$start), integer(1))
-  list(scale = mult, g = profile$g, ptr = c(0L, cumsum(n_pieces)),
-       start = unlist(lapply(pieces, `[[`, "start")), end = unlist(lapply(pieces, `[[`, "end")),
-       max = unlist(lapply(pieces, `[[`, "max")))
+  out <- list(scale = mult * clock_rate, g = profile$g, ptr = c(0L, cumsum(n_pieces)),
+              start = unlist(lapply(pieces, `[[`, "start")), end = unlist(lapply(pieces, `[[`, "end")),
+              max = unlist(lapply(pieces, `[[`, "max")))
+  if (has_spike) out$extra <- extra
+  out
 }

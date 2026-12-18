@@ -222,9 +222,71 @@ cells too. With independent sites, dropout masks the sites of a barcode one by o
 for sequential editing it removes the whole barcode. The type of a branch is the type of the cell at its end,
 so this needs a tree with `collapse = FALSE`; the root edge takes the type of the root.
 
+# Clock models
+
+All three simulators take a `clock` (see `?clock_strict`), as in BEAST2: the rates of a branch are multiplied by
+its clock rate times a branch multiplier. The default `clock_strict()` has rate 1 and leaves the rates unchanged.
+Use the convention of a clock rate of 1: the clock then only describes the variation between the branches
+(e.g. `sd` of `clock_relaxed()`), and the overall level is set in `edit_rate`. A relaxed clock draws one multiplier per
+branch (mean 1), shared by all barcodes:
+
+```{r clock}
+set.seed(1)
+bc_clock <- sim_barcode_generic(tree, n_barcodes = 3, n_sites = 5,
+                                edit_rate = 0.6, edit_probs = edit_probs,
+                                silencing_rate = 0.05, sequential = FALSE,
+                                clock = clock_relaxed(sd = 0.8))
+head(attr(bc_clock, "branch_rates"))
+```
+
+The attribute `branch_rates` gives the clock rate times multiplier of the branch ending in each node (without
+spikes). It combines with time profiles and cell types: the rate is `base * g(t) * by_type * clock`.
+
+The clock also scales the silencing rate, as in TiDeTree. For silencing in tree time, as in SciPhy,
+set `silencing_clock = FALSE` in the generic simulator; with a strict clock the two conventions differ only by
+a rescaling of the rate. `sim_barcode_nonseq()` (silencing scaled) and `sim_barcode_seq()` (not scaled) fix this choice.
+
+Finally, `edit_probs` of the generic simulator can be a matrix with one row per barcode (each row sums to 1),
+to give the barcodes different edit outcomes:
+
+```{r matrix-probs}
+probs <- rbind(c(A = 0.8, B = 0.2, C = 0),
+               c(A = 0.1, B = 0.3, C = 0.6))
+bc_matrix <- sim_barcode_generic(tree, n_barcodes = 2, n_sites = 5, edit_rate = c(0.6, 0.3),
+                                 edit_probs = probs, sequential = FALSE)
+```
+
+# How much information do the barcodes carry?
+
+Barcodes can only reconstruct the tree if they tell the cells apart. `summarize_barcodes()` reports the
+proportions of unedited, edited and missing sites, the Hamming distance between cells (median and sd), the
+number of unique barcodes and how many cells share one, the entropy, and the saturation (the share of the
+observed sites that are edited). The same numbers are available as data: `cell_distances()`, `cell_diversity()`,
+`barcode_tally()` (edit outcomes, edits per cell) and `barcode_over_time()` (every node, internal nodes included).
+All the barcodes of a cell are taken together and a missing site counts as a state of its own.
+
+```{r information}
+summarize_barcodes(tree, bc_type, missing_state = "-")
+```
+
+```{r information-plots, fig.height=3.5, fig.width=9}
+plot_sim_barcode_stats(tree, bc_type, "outcomes_distribution", missing_state = "-")
+plot_sim_barcode_stats(tree, bc_type, "sites_histogram", missing_state = "-")
+```
+
+The edits accumulate in time along the tree (one thin curve per lineage, the median in bold):
+
+```{r information-time, fig.height=3.5, fig.width=5}
+plot_sim_barcode_stats(tree, bc_type, "events_time", missing_state = "-")
+```
+
+`plot_sim_barcode_stats(which = "distance_heatmap")` shows the distances between cells in the order of the tree.
+
 # Choosing a simulator
 
 * To simulate **SciPhy** barcodes, or the most simple barcodes with one editing rate: `sim_barcode_seq()`.
 * To simulate **TiDeTree** barcodes with an editing window: `sim_barcode_nonseq()`.
-* For **time-varying** (windows, decay) or **cell type-dependent** rates, or to switch between
-  sequential and independent sites: `sim_barcode_generic()`.
+* For **time-varying** (windows, decay) or **cell type-dependent** rates, other silencing conventions, edit outcomes
+  per barcode, or to switch between sequential and independent sites: `sim_barcode_generic()`.
+
+All three accept a `clock`.

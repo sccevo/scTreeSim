@@ -24,15 +24,19 @@ set_tree <- function(session, stop = "ntaxa", n_types = 3, normalize = TRUE) {
                     keep_single = TRUE, normalize_height = normalize, tree_height = 1, sim_tree = 1)
 }
 set_layers <- function(session) {
-  session$setInputs("snv_clock-type" = "strict", "snv_clock-rate" = 0.15, "snv_clock-spike" = FALSE,
+  session$setInputs("snv_clock-type" = "relaxed", "snv_clock-dist" = "gamma", "snv_clock-shape" = 2, "snv_clock-rate" = 0.15,
+                    "snv_clock-spike" = FALSE,
                     snv_seed = 2, snv_n_sites = 10, snv_origin = "homozygous",
                     snv_r_AC = 1, snv_r_AG = 1, snv_r_AT = 1, snv_r_CG = 1, snv_r_CT = 1, snv_r_GT = 1,
                     snv_pi_A = 0.25, snv_pi_C = 0.25, snv_pi_G = 0.25, snv_pi_T = 0.25,
                     snv_epsilon = 0.1, snv_delta = 0.1)
-  session$setInputs("bin_clock-type" = "lognormal", "bin_clock-rate" = 0.15, "bin_clock-sd" = 1, "bin_clock-spike" = TRUE,
+  session$setInputs("bin_clock-type" = "random_local", "bin_clock-prob" = 0.3, "bin_clock-multiply" = TRUE, "bin_clock-dist" = "lognormal",
+                    "bin_clock-rate" = 0.15, "bin_clock-sd" = 1, "bin_clock-spike" = TRUE,
                     "bin_clock-spike_mean" = 0.05, "bin_clock-spike_fixed" = FALSE, "bin_clock-spike_shape" = 2,
                     bin_seed = 3, bin_n_sites = 15, bin_n_sequences = 1, bin_lambda = 1, bin_origin = "random",
                     bin_alpha = 0.1, bin_beta = 0.1)
+  session$setInputs("snv_site-use" = TRUE, "snv_site-shape" = 0.5, "snv_site-ncat" = 4, "snv_site-prop_invariant" = 0,
+                    "bin_site-use" = TRUE, "bin_site-shape" = 1, "bin_site-ncat" = 3, "bin_site-prop_invariant" = 0.2)
   session$setInputs(bc_seed = 4, bc_model = "generic", bc_probs_source = "fixed", bc_edit_probs = "0.5, 0.3, 0.2", bc_edit_rate = 1,
                     bc_silencing_rate = 0.01, bc_dropout_prob = 0.05, bc_n_barcodes = 2, bc_n_sites = 4,
                     bc_sequential = TRUE, bc_profile = "decay", bc_half_life = 1, bc_by_type = TRUE)
@@ -67,6 +71,8 @@ test_that("the script of the app reproduces what it showed, with any number of t
     expect_identical(env$bin, bin_sim()$bin)
     expect_identical(env$bin_true, bin_sim()$true)
     expect_identical(env$bc, bc_sim()$bc)
+    expect_match(output$bc_summary, "Hamming distance between cells")
+    for (out in c("bc_composition", "bc_distances", "bc_time")) expect_no_error(output[[out]])
     expect_identical(env$gene_params, es$truth)
     expect_identical(env$expr, es$expr)
     expect_identical(env$count_params$expr, counts_sim()$expr)   # shifted by the level calibration
@@ -76,6 +82,7 @@ test_that("the script of the app reproduces what it showed, with any number of t
     expect_match(script, "set.seed(1)", fixed = TRUE)
     expect_match(script, "set.seed(5)", fixed = TRUE)
     expect_match(script, "sim_adb_ntaxa_samp", fixed = TRUE)
+    expect_match(script, "site <- site_gamma(shape = 1, ncat = 3, prop_invariant = 0.2)", fixed = TRUE)
     # the parameters of the genes are drawn in the script, not saved in it
     expect_match(script, "sim_gene_params(tree, n_genes = 12", fixed = TRUE)
     expect_match(script, 'alpha = sim_prior("exponential", rate = 1, lower = 0.1)', fixed = TRUE)
@@ -87,6 +94,14 @@ test_that("the script of the app reproduces what it showed, with any number of t
     expect_equal(nrow(counts_sim()$truth), 12)
     expect_true("phi" %in% names(counts_sim()$truth))
     expect_equal(nrow(cell_sizes_table(counts_sim())), 25)
+
+    # the correlated relaxed clock, which set_layers() does not use
+    session$setInputs("bin_clock-type" = "correlated", "bin_clock-corr_sd" = 0.7, sim_bin = 2)
+    script <- script_text()
+    expect_match(script, "clock_correlated(0.15, sd = 0.7, spike = spike(", fixed = TRUE)
+    env <- new.env()
+    eval(parse(text = script), env)
+    expect_identical(env$bin, bin_sim()$bin)
   })
 })
 
@@ -254,7 +269,7 @@ test_that("the app runs the command of CellCoal on the tree file of its tree, an
   app <- app_functions()
   shiny::testServer(shiny::shinyAppFile(app_file()), {
     set_tree(session, n_types = 2)
-    session$setInputs("cc_clock-type" = "lognormal", "cc_clock-rate" = 0.01, "cc_clock-sd" = 0.5,
+    session$setInputs("cc_clock-type" = "relaxed", "cc_clock-dist" = "lognormal", "cc_clock-rate" = 0.01, "cc_clock-sd" = 0.5,
                       "cc_clock-spike" = TRUE, "cc_clock-spike_mean" = 0.001, "cc_clock-spike_fixed" = FALSE,
                       "cc_clock-spike_shape" = 2, cc_seed = 5, cc_replicate = 1, cc_tree_name = "my_tree.nwk",
                       cc_command = "cellcoal -n2 -l1000 -D0.1 -1 -6")

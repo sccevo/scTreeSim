@@ -11,6 +11,7 @@ sim_gt16_nt_diploid(
   pi = NULL,
   origin_seq = NULL,
   clock = clock_strict(),
+  site = NULL,
   epsilon = 0,
   delta = 0,
   format = c("genotype", "alleles")
@@ -40,6 +41,9 @@ Supply this or \code{n_sites}}
 \item{clock}{a clock model, e.g. \code{\link[=clock_strict]{clock_strict()}}, drawn once and shared by all sites;
 \code{NULL} = use the \code{distance} column of \code{tree} (see \code{\link[=clock_tree]{clock_tree()}})}
 
+\item{site}{a site model for rate variation across sites, see \code{\link[=site_gamma]{site_gamma()}}; \code{NULL} (default) =
+all sites evolve at the same rate}
+
 \item{epsilon}{combined amplification and sequencing error probability}
 
 \item{delta}{allelic dropout probability}
@@ -53,7 +57,7 @@ a list of two data frames, \code{true} (the simulated genotypes) and \code{obser
 error model), each with one row per node and columns \code{node} and \code{genotype}
 (\code{format = "genotype"}) or \code{node}, \code{allele_1} and \code{allele_2} (\code{format = "alleles"}). The error
 model applies to the tips (nodes \verb{1..Ntip}), so \code{observed} equals \code{true} at every internal
-node.
+node. With a \code{site} model, the attribute \code{site_rates} holds the rate of every site.
 }
 \description{
 Simulates diploid single-nucleotide variants along a fixed tree under the GT16 model.
