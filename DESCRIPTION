@@ -1,10 +1,10 @@
 Package: scTreeSim
 Title: Simulation of single-cell lineage trees & associated data
 Version: 0.1.1
-Authors@R: 
+Authors@R:
     person("First", "Last", , "first.last@example.com", role = c("aut", "cre"))
 Description: Simulates single-cell lineage trees under an Age-Dependent Branching process, with optional multi-type dynamics, and layers multi-modal data on top of a fixed tree: gene expression (Ornstein-Uhlenbeck), sequential (TypeWriter-style) and non-sequential (Edit-and-Silencing / TiDeTree-style) barcodes, and a binary trait model with error and division-triggered mutation spikes.
-License: usethis::use_mit_license()
+License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Depends:
@@ -15,6 +15,7 @@ Imports:
     grDevices,
     magrittr,
     methods,
+    processx,
     Rcpp,
     rlang,
     stats,
@@ -26,6 +27,7 @@ Suggests:
     ggplot2,
     ggpubr,
     ggtree,
+    jsonlite,
     knitr,
     patchwork,
     phangorn,
@@ -34,7 +36,8 @@ Suggests:
     testthat (>= 3.0.0),
     uwot,
     viridis,
-    withr
+    withr,
+    yaml
 VignetteBuilder: knitr
 LinkingTo: Rcpp
 Config/testthat/edition: 3

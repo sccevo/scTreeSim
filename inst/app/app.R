@@ -1,7 +1,9 @@
 # Shiny app of the scTreeSim package, started with scTreeSim::launch_gui():
 #   1. Simulate tree         - age-dependent branching process with any number of types, stopped at a number of tips
 #                              (sim_adb_ntaxa_samp()) or at a time (sim_adb_origin_samp()).
-#   2. Simulate mutations    - diploid SNVs under the GT16 model (sim_gt16_nt_diploid()).
+#   2. Simulate mutations    - two sub-tabs. "GT16 model": diploid SNVs (sim_gt16_nt_diploid()). "CellCoal": for users
+#                              of the external program CellCoal, the tree written as a tree file after a clock model
+#                              (cellcoal_tree_file()) and the command of CellCoal that reads it (cellcoal_run()).
 #   3. Simulate binary trait - binary sites, e.g. methylation (sim_binary()).
 #   4. Simulate barcodes     - lineage barcodes (sim_barcode_seq(), sim_barcode_nonseq(), sim_barcode_generic()).
 #   5. Simulate expression   - two sub-tabs. "Simulate latent expression": BM / OU1 / OUM process per gene
@@ -32,6 +34,8 @@ MAX_CELLS_PLOT <- 500
 MAX_TIPS_RECTANGULAR <- 1000
 MAX_TIP_LABELS <- 300
 MAX_CELLS_X_GENES <- 2e7
+# longest CellCoal run, in seconds (a run blocks the app until it ends)
+CELLCOAL_TIMEOUT <- 600
 
 # ======================================================================================================
 # R code of the simulations
@@ -109,6 +113,54 @@ snv_code <- function(p) {
                   fmt_num(p$n_sites), fmt_vec(p$rates), if (is.null(p$site)) "" else "site = site, ", fmt_num(p$epsilon),
                   fmt_num(p$delta)),
           "# plot_sim_snv(ct, snv)"), collapse = "\n")
+}
+
+# the options of a command of CellCoal, without the program name
+cellcoal_options <- function(command) trimws(sub("^\\s*cellcoal(\\s|$)", "", command))
+
+# whether a command of CellCoal reads the tree file `file` (-T)
+cellcoal_reads_file <- function(command, file) {
+  paste0("-T", file) %in% strsplit(cellcoal_options(command), "\\s+")[[1]]
+}
+
+# The command of CellCoal with the options of a tree file (-T and the -k of the trunk), which replace those of another
+# tree, and with the seed (-#) unless it has one
+cellcoal_tree_command <- function(command, tree_args, seed) {
+  words <- strsplit(cellcoal_options(command), "\\s+")[[1]]
+  words <- words[nzchar(words) & !grepl("^-[Tk]", words)]
+  if (!any(grepl("^-#", words))) words <- c(words, paste0("-#", fmt_num(seed)))
+  paste(c("cellcoal", tree_args, words), collapse = " ")
+}
+
+# R code that writes the tree of the app as the tree file `file` of CellCoal (cellcoal_tree_file()), after a draw of the
+# clock
+cellcoal_tree_file_code <- function(seed, clock, file) {
+  c(sprintf("set.seed(%s)  # the draw of the clock", fmt_num(seed)), sprintf("clock <- %s", clock),
+    'tree_dir <- tempfile("cellcoal-tree-")', "dir.create(tree_dir)",
+    sprintf("tree_file <- cellcoal_tree_file(tree, file.path(tree_dir, %s), clock = clock)", deparse(file)))
+}
+
+# p: command (the command of CellCoal, which reads the tree file), seed (of CellCoal, added unless the command has one),
+# tree_seed, clock (R code), file: the tree file, written as when it was generated.
+cellcoal_code <- function(p) {
+  command <- cellcoal_options(p$command)
+  if (!grepl("(^|\\s)-#", command)) command <- paste0(command, " -#", fmt_num(p$seed))
+  paste(c("# CellCoal is an external program: install it once with cellcoal_install()",
+          cellcoal_tree_file_code(p$tree_seed, p$clock, p$file),
+          sprintf("cc <- cellcoal_run(%s,\n                   files = tree_file$file, timeout = %s)",
+                  deparse(command), fmt_num(CELLCOAL_TIMEOUT)),
+          "cc_data <- cellcoal_read(cc)  # replicate 1; cellcoal_read(cc, replicate = 2) for the next one"),
+        collapse = "\n")
+}
+
+# The genotypes of one replicate of a CellCoal run as a layer of the tree of the app, whose tips are the cells of the
+# tree file (`cells`, see cellcoal_tree_file()). The healthy outgroup cell is left out.
+cellcoal_layer <- function(tree, cells, run, replicate = 1) {
+  gt <- cellcoal_genotypes(run, replicate)
+  node <- cells$node[match(gt$cell, cells$cell)]
+  n_sites <- length(attr(gt, "sites"))
+  gt <- data.frame(node = node, genotype = gt$genotype)[!is.na(node), ]
+  list(tree = tree, snv = list(true = gt, observed = gt), n_sites = n_sites)
 }
 
 bin_code <- function(p) {
@@ -371,23 +423,34 @@ siteServer <- function(id) {
 # Clock module (mutations and binary trait)
 # ======================================================================================================
 
-clockUI <- function(id, default_rate = 0.15) {
+# compact: shorter labels and help, with the inputs in pairs (CellCoal)
+clockUI <- function(id, default_rate = 0.15, default_spike = 0.05, compact = FALSE) {
   ns <- NS(id)
+  type <- selectInput(ns("type"), "Clock model",
+                      choices = c("Strict" = "strict", "Relaxed" = "relaxed", "Correlated relaxed" = "correlated",
+                                  "Random local" = "random_local"))
+  rate <- numericInput(ns("rate"), if (compact) "Rate (per diploid site per unit of time)" else
+                         "Rate (expected substitutions per site per unit of time)", value = default_rate,
+                       min = 0, step = 0.05)
+  spike_mean <- numericInput(ns("spike_mean"), if (compact) "Mean spike (per diploid site)" else
+                               "Mean spike (expected substitutions per site per division)", value = default_spike,
+                             min = 0, step = 0.01)
+  spike_shape <- conditionalPanel("!input.spike_fixed", ns = ns,
+                                  numericInput(ns("spike_shape"), if (compact) "Shape of the gamma spikes" else
+                                                 "Shape of the gamma spikes (CV = 1 / sqrt(shape))", value = 2,
+                                               min = 0.01, step = 0.5))
   tagList(
-    helpText("This tab draws its own clock, independent of the other tabs. The draw depends on the random seed of the tab: ",
-             "two tabs with the same seed and the same clock settings get the same draw."),
-    selectInput(ns("type"), "Clock model",
-                choices = c("Strict" = "strict", "Relaxed" = "relaxed", "Correlated relaxed" = "correlated",
-                            "Random local" = "random_local")),
-    numericInput(ns("rate"), "Rate (expected substitutions per site per unit of time)", value = default_rate,
-                 min = 0, step = 0.05),
+    if (!compact) helpText("This tab draws its own clock, independent of the other tabs. The draw depends on the ",
+                           "random seed of the tab: two tabs with the same seed and the same clock settings get the ",
+                           "same draw."),
+    if (compact) fluidRow(column(6, type), column(6, rate)) else tagList(type, rate),
     conditionalPanel("input.type == 'random_local'", ns = ns,
-      helpText("Each branch changes its rate with the given probability, and all its descendants keep the new rate until the next change."),
+      if (!compact) helpText("Each branch changes its rate with the given probability, and all its descendants keep the new rate until the next change."),
       numericInput(ns("prob"), "Probability that a branch changes the rate", value = 0.1, min = 0, max = 1, step = 0.05),
       checkboxInput(ns("multiply"), "A change multiplies the inherited rate (otherwise it replaces it)", value = FALSE)),
     conditionalPanel("input.type == 'correlated'", ns = ns,
-      helpText("Each branch starts from the rate of its parent and drifts, so related branches have similar rates. The spread of the ",
-               "log rates grows with the time since the origin, as SD x sqrt(time)."),
+      if (!compact) helpText("Each branch starts from the rate of its parent and drifts, so related branches have similar rates. The spread of the ",
+                             "log rates grows with the time since the origin, as SD x sqrt(time)."),
       numericInput(ns("corr_sd"), "SD of the change of the log rate per square root of a time unit", value = 0.5, min = 0, step = 0.1)),
     conditionalPanel("input.type == 'relaxed' || input.type == 'random_local'", ns = ns,
       selectInput(ns("dist"), "Distribution of the multipliers of the rate",
@@ -398,14 +461,12 @@ clockUI <- function(id, default_rate = 0.15) {
                        numericInput(ns("shape"), "Shape of the multipliers", value = 2, min = 0.01, step = 0.5))),
     checkboxInput(ns("spike"), "Division-triggered spikes", value = FALSE),
     conditionalPanel("input.spike", ns = ns,
-      helpText("A spike is a burst of evolution at a division. It is only placed at divisions that are nodes of the tree: ",
-               "keep 'Keep single-child nodes' ticked in the tree tab."),
-      numericInput(ns("spike_mean"), "Mean spike (expected substitutions per site per division)", value = 0.05,
-                   min = 0, step = 0.01),
+      if (compact) helpText("Spikes need 'Keep single-child nodes' in the tree tab.") else
+        helpText("A spike is a burst of evolution at a division. It is only placed at divisions that are nodes of the ",
+                 "tree: keep 'Keep single-child nodes' ticked in the tree tab."),
+      if (compact) fluidRow(column(6, spike_mean), column(6, spike_shape)) else spike_mean,
       checkboxInput(ns("spike_fixed"), "Same size at every division (shape = Inf)", value = TRUE),
-      conditionalPanel("!input.spike_fixed", ns = ns,
-                       numericInput(ns("spike_shape"), "Shape of the gamma spikes (CV = 1 / sqrt(shape))", value = 2,
-                                    min = 0.01, step = 0.5)))
+      if (!compact) spike_shape)
   )
 }
 
@@ -577,6 +638,11 @@ app_css <- "
   .irs--shiny .irs-grid-text { font-size: .55rem; }
   .irs--shiny.irs-with-grid { height: 54px; }
   .irs--shiny .irs-grid { top: 33px; bottom: auto; }
+  .sidebar.compact .form-group, .sidebar.compact .shiny-input-container { margin-bottom: .3rem; }
+  .sidebar.compact .help-block { margin-bottom: .3rem; }
+  .sidebar.compact h6 { margin-top: .4rem; }
+  .sidebar.compact hr { margin: .4rem 0; }
+  #cc_command { font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: .76rem; }
   .action-bar { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center;
                 background: var(--app-side); border-top: 1px solid var(--app-border); margin: .6rem -1rem -1rem; padding: .6rem 1rem; }
 
@@ -678,58 +744,105 @@ ui <- page_navbar(
     )
   ),
 
-  # ---------------------------------------------------------------- Simulate mutations
+  # ---------------------------------------------------------------- Simulate mutations: GT16 and CellCoal
   nav_panel(
     "Simulate mutations", value = "mutations",
-    layout_sidebar(
-      sidebar = sidebar(
-        width = 330,
-        h5("Diploid SNVs (GT16 model)"),
-        numericInput("snv_seed", "Random seed (mutations)", value = 2, step = 1),
-        radioButtons("snv_origin", "Genotype at the origin",
-                     choices = c("Drawn from the equilibrium frequencies" = "random",
-                                 "Homozygous: a random sequence on both alleles" = "homozygous",
-                                 "Homozygous: a custom sequence on both alleles" = "custom")),
-        conditionalPanel("input.snv_origin == 'custom'",
-          textAreaInput("snv_custom_seq", "Sequence at the origin (A, C, G, T)", value = "", rows = 3, placeholder = "ACGTACGT..."),
-          uiOutput("snv_custom_info")),
-        conditionalPanel("input.snv_origin != 'custom'",
-          sliderInput("snv_n_sites", "Number of sites", min = 5, max = 200, value = 40, step = 5)),
-        h6("Substitution model"),
-        helpText("Exchangeabilities of the six nucleotide pairs (a common scaling has no effect) and equilibrium nucleotide frequencies (rescaled to sum to 1)."),
-        fluidRow(column(4, numericInput("snv_r_AC", "AC", value = 1, min = 0, step = 0.5)),
-                 column(4, numericInput("snv_r_AG", "AG", value = 1, min = 0, step = 0.5)),
-                 column(4, numericInput("snv_r_AT", "AT", value = 1, min = 0, step = 0.5))),
-        fluidRow(column(4, numericInput("snv_r_CG", "CG", value = 1, min = 0, step = 0.5)),
-                 column(4, numericInput("snv_r_CT", "CT", value = 1, min = 0, step = 0.5)),
-                 column(4, numericInput("snv_r_GT", "GT", value = 1, min = 0, step = 0.5))),
-        fluidRow(column(6, numericInput("snv_pi_A", "π A", value = 0.25, min = 0, step = 0.05)),
-                 column(6, numericInput("snv_pi_C", "π C", value = 0.25, min = 0, step = 0.05))),
-        fluidRow(column(6, numericInput("snv_pi_G", "π G", value = 0.25, min = 0, step = 0.05)),
-                 column(6, numericInput("snv_pi_T", "π T", value = 0.25, min = 0, step = 0.05))),
-        hr(),
-        h6("Clock"),
-        clockUI("snv_clock"),
-        siteUI("snv_site"),
-        hr(),
-        h6("Sequencing error at the tips"),
-        numericInput("snv_epsilon", "ε: amplification and sequencing error", value = 0, min = 0, max = 1, step = 0.05),
-        numericInput("snv_delta", "δ: allelic dropout", value = 0, min = 0, max = 1, step = 0.05),
-        hr(),
-        h6("Display"),
-        checkboxInput("snv_errors", "Show the observed genotypes and mark the errors", value = FALSE),
-        helpText("The marks show where the error changed the genotype of a cell: they only appear when ε or δ is above 0."),
-        checkboxInput("snv_genotypes", "Show the 16 genotypes in 16 colours (instead of two tiles of four nucleotides per site)", value = FALSE),
-        checkboxInput("snv_distance", "Draw the distance tree (branch lengths in expected substitutions)", value = FALSE),
-        div(class = "action-bar",
-            actionButton("sim_snv", "Simulate mutations", class = "btn-primary btn-sm"),
-            downloadButton("download_snv", "Download (.rds)", class = "btn-outline-secondary btn-sm"))
+    navset_pill(
+      id = "snv_subtab",
+      nav_panel(
+        "GT16 model", value = "gt16",
+        layout_sidebar(
+          sidebar = sidebar(
+            width = 330,
+            h5("Diploid SNVs (GT16 model)"),
+            numericInput("snv_seed", "Random seed (mutations)", value = 2, step = 1),
+            radioButtons("snv_origin", "Genotype at the origin",
+                         choices = c("Drawn from the equilibrium frequencies" = "random",
+                                     "Homozygous: a random sequence on both alleles" = "homozygous",
+                                     "Homozygous: a custom sequence on both alleles" = "custom")),
+            conditionalPanel("input.snv_origin == 'custom'",
+              textAreaInput("snv_custom_seq", "Sequence at the origin (A, C, G, T)", value = "", rows = 3, placeholder = "ACGTACGT..."),
+              uiOutput("snv_custom_info")),
+            conditionalPanel("input.snv_origin != 'custom'",
+              sliderInput("snv_n_sites", "Number of sites", min = 5, max = 200, value = 40, step = 5)),
+            h6("Substitution model"),
+            helpText("Exchangeabilities of the six nucleotide pairs (a common scaling has no effect) and equilibrium nucleotide frequencies (rescaled to sum to 1)."),
+            fluidRow(column(4, numericInput("snv_r_AC", "AC", value = 1, min = 0, step = 0.5)),
+                     column(4, numericInput("snv_r_AG", "AG", value = 1, min = 0, step = 0.5)),
+                     column(4, numericInput("snv_r_AT", "AT", value = 1, min = 0, step = 0.5))),
+            fluidRow(column(4, numericInput("snv_r_CG", "CG", value = 1, min = 0, step = 0.5)),
+                     column(4, numericInput("snv_r_CT", "CT", value = 1, min = 0, step = 0.5)),
+                     column(4, numericInput("snv_r_GT", "GT", value = 1, min = 0, step = 0.5))),
+            fluidRow(column(6, numericInput("snv_pi_A", "π A", value = 0.25, min = 0, step = 0.05)),
+                     column(6, numericInput("snv_pi_C", "π C", value = 0.25, min = 0, step = 0.05))),
+            fluidRow(column(6, numericInput("snv_pi_G", "π G", value = 0.25, min = 0, step = 0.05)),
+                     column(6, numericInput("snv_pi_T", "π T", value = 0.25, min = 0, step = 0.05))),
+            hr(),
+            h6("Clock"),
+            clockUI("snv_clock"),
+            siteUI("snv_site"),
+            hr(),
+            h6("Sequencing error at the tips"),
+            numericInput("snv_epsilon", "ε: amplification and sequencing error", value = 0, min = 0, max = 1, step = 0.05),
+            numericInput("snv_delta", "δ: allelic dropout", value = 0, min = 0, max = 1, step = 0.05),
+            hr(),
+            h6("Display"),
+            checkboxInput("snv_errors", "Show the observed genotypes and mark the errors", value = FALSE),
+            helpText("The marks show where the error changed the genotype of a cell: they only appear when ε or δ is above 0."),
+            checkboxInput("snv_genotypes", "Show the 16 genotypes in 16 colours (instead of two tiles of four nucleotides per site)", value = FALSE),
+            checkboxInput("snv_distance", "Draw the distance tree (branch lengths in expected substitutions)", value = FALSE),
+            div(class = "action-bar",
+                actionButton("sim_snv", "Simulate mutations", class = "btn-primary btn-sm"),
+                downloadButton("download_snv", "Download (.rds)", class = "btn-outline-secondary btn-sm"))
+          ),
+          card(card_header(textOutput("snv_card_title", inline = TRUE)),
+               card_body(fillable = FALSE, style = "overflow-y: auto;",
+                         uiOutput("snv_note"),
+                         plotOutput("snv_plot", height = "auto", fill = FALSE),
+                         verbatimTextOutput("snv_summary")))
+        )
       ),
-      card(card_header(textOutput("snv_card_title", inline = TRUE)),
-           card_body(fillable = FALSE, style = "overflow-y: auto;",
-                     uiOutput("snv_note"),
-                     plotOutput("snv_plot", height = "auto", fill = FALSE),
-                     verbatimTextOutput("snv_summary")))
+      nav_panel(
+        "CellCoal", value = "cellcoal",
+        layout_sidebar(
+          sidebar = sidebar(
+            width = 400, class = "compact",
+            h5("CellCoal on the tree"),
+            uiOutput("cc_status"),
+            h6("Tree file"),
+            fluidRow(column(4, numericInput("cc_seed", "Seed", value = 5, step = 1)),
+                     column(8, textInput("cc_tree_name", "File name", value = "sctreesim_tree.nwk"))),
+            clockUI("cc_clock", default_rate = 0.001, default_spike = 5e-4, compact = TRUE),
+            actionButton("cc_make_tree", "Generate tree file", class = "btn-outline-primary btn-sm"),
+            uiOutput("cc_tree_status"),
+            hr(),
+            h6("Command line"),
+            textAreaInput("cc_command", NULL, value = "cellcoal -n1 -l1000 -1 -6", rows = 8, width = "100%",
+                          resize = "vertical"),
+            helpText(tags$a("All options of CellCoal", target = "_blank",
+                            href = "https://dapogon.github.io/cellcoal/cellcoal.manual.v2.0.html")),
+            hr(),
+            h6("Display"),
+            numericInput("cc_replicate", "Replicate shown", value = 1, min = 1, step = 1),
+            checkboxInput("cc_genotypes", "Show the 16 genotypes in 16 colours", value = FALSE),
+            checkboxInput("cc_distance", "Draw the distance tree (branch lengths in expected substitutions)",
+                          value = FALSE),
+            div(class = "action-bar",
+                actionButton("sim_cc", "Run CellCoal", class = "btn-primary btn-sm"),
+                actionButton("cc_check", "Check options", class = "btn-outline-secondary btn-sm"),
+                downloadButton("download_cc", "Download (.rds)", class = "btn-outline-secondary btn-sm"))
+          ),
+          navset_card_underline(
+            nav_panel("Genotypes",
+                      card_body(fillable = FALSE, style = "overflow-y: auto;",
+                                helpText("Variable sites of the cells (the healthy outgroup is not shown). Grey: an ",
+                                         "allele lost by dropout (?) or missing (N)."),
+                                uiOutput("cc_note"),
+                                plotOutput("cc_plot", height = "auto", fill = FALSE))),
+            nav_panel("Run", verbatimTextOutput("cc_log"))
+          )
+        )
+      )
     )
   ),
 
@@ -1098,7 +1211,7 @@ server <- function(input, output, session) {
   # tree was simulated: `base` holds the value of every button at that moment, so a new tree sends all layers back to
   # the state in which nothing has been simulated (the old results stay cached but are never shown). The counts are
   # simulated from the expression, so they need the expression of the current tree too.
-  layer_buttons <- c("sim_snv", "sim_bin", "sim_bc", "sim_expr", "sim_counts")
+  layer_buttons <- c("sim_snv", "sim_cc", "sim_bin", "sim_bc", "sim_expr", "sim_counts")
   base <- do.call(reactiveValues, setNames(as.list(rep(0, length(layer_buttons))), layer_buttons))
   observeEvent(tree_sim(), {
     for (id in layer_buttons) base[[id]] <- if (is.null(input[[id]])) 0 else input[[id]]
@@ -1194,6 +1307,114 @@ server <- function(input, output, session) {
 
   output$snv_summary <- renderText({ need_press("sim_snv", ""); format(summarize_snv(snv_sim()$tree, snv_sim()$snv)) })
   layer_download("download_snv", "sim_snv_", function() layer_ready("sim_snv"), snv_sim, "press 'Simulate mutations' first.")
+
+  # ---- CellCoal ----------------------------------------------------------------------------------
+  # CellCoal runs as an external program (R/cellcoal.R) with the command typed in the command line, which reads the tree
+  # of the app written as a tree file after a draw of the clock. The R code is built like that of the other layers; a
+  # run blocks the app until it ends (at most CELLCOAL_TIMEOUT seconds).
+  cc_clock <- clockServer("cc_clock")
+  cc_installs <- reactiveVal(0)
+
+  output$cc_status <- renderUI({
+    cc_installs()
+    if (cellcoal_available()) return(helpText(sprintf("CellCoal %s: %s", cellcoal_version(), cellcoal_path())))
+    div(class = "alert alert-warning", "CellCoal is not installed. ",
+        actionButton("cc_install", "Install CellCoal (latest release)", class = "btn-outline-primary btn-sm"))
+  })
+  observeEvent(input$cc_install, {
+    withProgress(message = "Installing CellCoal...", value = 0.5,
+                 tryCatch(cellcoal_install(),
+                          error = function(e) showNotification(conditionMessage(e), type = "error")))
+    cc_installs(cc_installs() + 1)
+  })
+
+  # The tree file, generated by its button: the tree of the app after a draw of the clock, with the seed and the clock
+  # of that moment. Its options (-T and the -k that makes the trunk of CellCoal the root edge of the tree) go into the
+  # command line, and a run writes the same file again. A new tree needs a new tree file.
+  cc_tree <- reactiveVal(NULL)
+  observeEvent(tree_sim(), cc_tree(NULL))
+  observeEvent(input$cc_make_tree, {
+    name <- trimws(input$cc_tree_name %||% "")
+    if (!grepl("^[A-Za-z0-9][A-Za-z0-9._-]{0,118}$", name)) {
+      showNotification(paste("The file name must start with a letter or a digit, and have only letters, digits,",
+                             "'.', '_' and '-'."), type = "error")
+      return()
+    }
+    if (is.na(input$cc_seed)) return(showNotification("The seed must be filled in.", type = "error"))
+    tryCatch({
+      clock <- cc_clock()$code
+      code <- paste(cellcoal_tree_file_code(input$cc_seed, clock, name), collapse = "\n")
+      tf <- eval_code(code, list(tree = tree_sim()))$tree_file
+      cc_tree(c(tf, list(name = name, seed = input$cc_seed, clock = clock)))
+      updateTextAreaInput(session, "cc_command",
+                          value = cellcoal_tree_command(input$cc_command %||% "", tf$args, input$cc_seed))
+    }, error = function(e) {
+      # an input of the clock that is not filled in stops it without a message
+      message <- conditionMessage(e)
+      showNotification(if (nzchar(message)) message else "Fill in the settings of the clock.", type = "error")
+    })
+  })
+  output$cc_tree_status <- renderUI({
+    tf <- cc_tree()
+    if (is.null(tf)) return(NULL)
+    clock <- tryCatch(cc_clock()$code, error = function(e) "")
+    changed <- !identical(tf$seed, input$cc_seed) || !identical(tf$clock, clock)
+    tagList(helpText(sprintf("%s: %d cells, %s, seed %s.", tf$name, nrow(tf$cells), tf$clock, fmt_num(tf$seed))),
+            if (changed) div(class = "text-warning small",
+                             "The clock or the seed changed: generate the tree file again."))
+  })
+
+  cc_sim <- eventReactive(input$sim_cc, {
+    tf <- cc_tree()
+    command <- input$cc_command %||% ""
+    validate(need(!is.null(tf), "Generate the tree file first."),
+             need(cellcoal_reads_file(command, tf$name),
+                  sprintf("The command must read the tree file: -T%s.", tf$name)),
+             need(!is.na(input$cc_seed), "The seed must be filled in."))
+    code <- cellcoal_code(list(command = command, seed = input$cc_seed, tree_seed = tf$seed, clock = tf$clock,
+                               file = tf$name))
+    withProgress(message = "Running CellCoal...", value = 0.5, {
+      tryCatch({
+        env <- eval_code(code, list(tree = tree_sim()))
+        list(run = env$cc, data = env$cc_data, tree = env$tree_file$tree, cells = env$tree_file$cells, code = code)
+      }, error = function(e) fail("The CellCoal run", e))
+    })
+  })
+
+  cc_check <- eventReactive(input$cc_check, {
+    tf <- cc_tree()
+    validate(need(!is.null(tf), "Generate the tree file first."))
+    tryCatch(cellcoal_check(input$cc_command %||% "", files = tf$file),
+             error = function(e) validate(need(FALSE, conditionMessage(e))))
+  })
+  # the Run sub-tab shows the last of a check and a run
+  cc_shown <- reactiveVal("run")
+  observeEvent(input$cc_check, cc_shown("check"))
+  observeEvent(input$sim_cc, cc_shown("run"))
+  output$cc_log <- renderText({
+    if (cc_shown() == "check") return(paste(utils::capture.output(print(cc_check())), collapse = "\n"))
+    need_press("sim_cc", "Press 'Run CellCoal' to run it, or 'Check options' to validate the options only.")
+    run <- cc_sim()$run
+    paste(c(utils::capture.output(print(run)), "", "Output of CellCoal:", run$stdout), collapse = "\n")
+  })
+
+  cc_layer <- reactive({
+    need_press("sim_cc", "Press 'Run CellCoal' to simulate the mutations and the sequencing of the cells.")
+    replicate <- input$cc_replicate %||% 1
+    s <- cc_sim()
+    validate(need("-1" %in% s$run$args, "Add -1 to the command to see the genotypes."))
+    layer <- tryCatch(cellcoal_layer(s$tree, s$cells, s$run, replicate),
+                      error = function(e) validate(need(FALSE, conditionMessage(e))))
+    validate(need(layer$n_sites > 0, sprintf("Replicate %s has no variable sites.", fmt_num(replicate))))
+    layer
+  })
+  output$cc_note <- subsample_notice(function() cc_layer()$tree)
+  output$cc_plot <- renderPlot({
+    l <- cc_layer()
+    plot_sim_snv(l$tree, l$snv, genotypes = isTRUE(input$cc_genotypes), distance = isTRUE(input$cc_distance))
+  }, height = layer_plot_height(function() cc_layer()$tree, per_tip = 7))
+  layer_download("download_cc", "sim_cellcoal_", function() layer_ready("sim_cc"), cc_sim,
+                 "press 'Run CellCoal' first.")
 
   # ---- Binary trait (binary sites) -------------------------------------------------------------
   bin_clock <- clockServer("bin_clock")
@@ -1506,7 +1727,9 @@ server <- function(input, output, session) {
       'RNGkind("Mersenne-Twister", "Inversion", "Rejection")  # the random number generator of the app',
       "")
     paste(c(header, "# ---- 1. Tree ----", tree$code, "",
-            layer("sim_snv", "2. Mutations", snv_sim), layer("sim_bin", "3. Binary trait", bin_sim),
+            layer("sim_snv", "2. Mutations", snv_sim),
+            layer("sim_cc", "2b. Mutations and sequencing (CellCoal)", cc_sim),
+            layer("sim_bin", "3. Binary trait", bin_sim),
             layer("sim_bc", "4. Barcodes", bc_sim), layer("sim_expr", "5. Expression", expr_sim),
             layer("sim_counts", "6. Counts", counts_sim)), collapse = "\n")
   }
@@ -1533,6 +1756,7 @@ server <- function(input, output, session) {
       counts <- result("sim_counts", counts_sim)
       saveRDS(list(tree = tryCatch(tree_sim(), error = function(e) NULL),
                    mutations = result("sim_snv", snv_sim),
+                   cellcoal = result("sim_cc", cc_sim),
                    binary_trait = result("sim_bin", bin_sim),
                    barcodes = result("sim_bc", bc_sim),
                    expression = expression,
